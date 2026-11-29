@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v54
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v55
       ============================================================
 
       【概要】
@@ -44,17 +44,17 @@
       【AIの強さ】
       ・強さレベル Lv1〜Lv10 と「無制限」。レベルごとに、探索の深さの上限、最善手との評価差の許容(Lv1=700cp 〜 Lv10=8cp)、候補の数が決まる。
         許容内の手から、評価差で重み付けして選ぶ。許容は序盤ほど小さく、30手目で全開になる。「無制限」は悪手を混ぜない
-      ・手のばらつき: 最強の読みの中から、評価差が小さい手を選ぶ。序盤ほど大きく、手数が進むと小さくなる(序盤12手までは最大50cp)。「なし」で常に最善手
+      ・手のばらつき: 序盤だけ。20手目までは、最強の読みの中から評価差が小さい手を選ぶ(手数が進むほど小さく、12手目までは最大50cp)。21手目以降は常に最善手。「なし」で最初から最善手
       ・早指し: 最善手が4つの深さ続けて変わらず、時間の45%を過ぎたら、そこで指す(詰みが見えたら即)
       ・対局中でも、強さ・ばらつき・考える時間を変えられる(AIの手番なら、すぐ考え直す)
-      ・定跡: Floodgate の高レート棋譜から作った定跡ブック。VS AI のAIの手番で使える(設定で ON/OFF、自分側/AI側を選べる)
+      ・定跡: wdoor の高レート棋譜から作った定跡ブック。VS AI のAIの手番で使える(設定で ON/OFF、自分側/AI側を選べる)
 
       【解析の表示】
       ・候補手は上位5手(MultiPV)。解析のあと、全手を短時間だけ評価し直して最悪手を表示する
       ・手の表記は、直前の手と同じマスに指すとき「同」を使う(同角・同歩成 など)
       ・やねうら王には、指し手の履歴を渡さず、現在の局面(sfen)だけを渡す。履歴を渡すと「優等局面」の判定で、異常な評価値(cp 31111)が
         出て、詰みと誤表示したり、最善でない手を選んだりするため。千日手は、アプリ側で判定する。評価値が±29000cp以上の行(詰み以外)は無視する
-      ・指した手には「何位・最善手との差(cp)」を表示する。上位5手に入らない手は、その手だけをやねうら王で短時間(0.4秒)評価して出す
+      ・指した手には「何位・最善手との差(cp)」を表示する。順位と差は、同じ深さで読めた候補どうしで比べる。上位5手に入らない手は、その手だけをやねうら王で短時間(0.4秒)評価して出す
       ・形勢バー、評価値グラフ(縦軸 ±2999cp。詰みは±2999cp)、棋譜(.kif)出力
 
       【囲いの表示】
@@ -66,20 +66,22 @@
       ・盤上の駒をタップ=選択 / 別のマスをタップ=移動(先に駒があれば、選択した駒の持ち主の持駒にして置く)
       ・選択中に同じ駒をもう一度タップ=種類切替 / 選択中に持駒エリアをタップ=その側の持駒にする / 持駒の駒をタップ=選択して盤に置く
       ・玉の上には置けない。玉は先手・後手1枚ずつ必要
-      ・ボタン: 盤面を反転 / 相手と交換 / 手番 / 初期配置 / 全て持駒へ / 取消 / 完了
-        盤面を反転=視点だけを反転(設定の「盤面を反転」と同じ。局面もあなたの先手後手も変わらない)
-        相手と交換=局面は変えずに、あなたの先手後手を反対にして、相手の駒を下から指す向きにする
+      ・ボタン: 視点を反転 / 盤面を反転 / 相手と交換 / 手番 / 初期配置 / 全て持駒へ / 取消 / 完了
+        視点を反転=表示だけを上下反転する(設定の「視点を反転」と同じ。局面も先手後手も変わらない)
+        盤面を反転=盤上の駒の位置だけを180度回す(駒の持ち主・持駒・手番・あなたの位置は変えない)
+        相手と交換=あなたの位置(座席)は変えずに、盤面と先手後手を入れ替える(駒の位置を180度回し、持ち主・持駒・手番も入れ替える)
+      ・編集中は、あなたの側に「(あなた)」と表示する
       ・完了=対局開始画面を開く(その局面で、モード・手番・AIの強さを選んで始める)
 
       【終盤から開始】
-      設定の「⑨ 終盤から開始」。Floodgate の棋譜(年ごとの7zを、必要な部分だけ部分取得して解凍)から、ランダムな年・位置の
+      設定の「⑨ 終盤から開始」。wdoor の棋譜(年ごとの7zを、必要な部分だけ部分取得して解凍)から、ランダムな年・位置の
       棋譜を取り出し、終盤(最後の40手ほど)の局面を、エンジンで評価する(1局面1.2秒、最大25局面)。
       詰みが見えず、手番側の評価値が800cp以上25000cp以下の勝勢の局面を採用し、対局開始画面を開く。
       勝勢の側があなたの手番になった状態で、AIの強さ・考える時間を選んで開始する。
       自分の棋譜(KIF。平手の60手以上。UTF-8 / Shift_JIS。複数可)を読み込んだときは、それを使う。
 
-      【設定の「盤面を反転」】
-      視点だけを反転する(盤面・持駒・先手後手の表示が上下反転する。あなたの先手後手も局面も変わらない)。対局画面にはボタンを置かない。
+      【設定の「視点を反転」】
+      表示だけを上下反転する(盤面・持駒・先手後手の表示が上下反転する。あなたの先手後手も局面も変わらない)。対局画面にはボタンを置かない。
 
       【設定画面の構成】
       ① 対局 / ② 時間 / ③ AIの強さ / ④ 表示・操作 / ⑤ 定跡 / ⑥ 囲いの表示 / ⑦ 評価関数(NN) / ⑧ その他 / ⑨ 終盤から開始
@@ -89,7 +91,7 @@
       + ヌルムーブ枝刈り + LMR + futility + 王手延長 + MultiPV(上位N手を順に確定)。
 
       【出典】
-      やねうら王: yaneurao/YaneuraOu  /  囲い・戦法の定義: akicho8/bioshogi (MIT)  /  定跡: Floodgate の棋譜
+      やねうら王: yaneurao/YaneuraOu  /  囲い・戦法の定義: akicho8/bioshogi (MIT)  /  定跡: wdoor の棋譜
     -->
     <title>将棋AI (tanuki- HalfKP 256x2-32-32)</title>
     <style>
@@ -3268,7 +3270,7 @@
       };
     </script>
     <script id="egw" type="text/plain">
-      /* ===== Floodgate 7z の部分取得 ===== */
+      /* ===== wdoor 7z の部分取得 ===== */
       var egIo = {
         read: function (file, off, len) {
           var x = new XMLHttpRequest();
@@ -4124,7 +4126,7 @@
           '<div class="grp"><h4>④ 表示・操作</h4>' +
           '<label class="chk"><input type="checkbox" id="showU" checked> 自分の手番で候補手を表示</label>' +
           '<label class="chk"><input type="checkbox" id="showA" checked> AIの手番で候補手を表示</label>' +
-          '<button id="bFlip">盤面を反転</button>' +
+          '<button id="bFlip">視点を反転</button>' +
           '</div>';
         h +=
           '<div class="grp"><h4>⑤ 定跡</h4>' +
@@ -4148,7 +4150,7 @@
           '</div>';
         h +=
           '<div class="grp"><h4>⑨ 終盤から開始</h4>' +
-          '<div id="egS">棋譜: Floodgate(自動)</div>' +
+          '<div id="egS">棋譜: wdoor(自動)</div>' +
           '<button id="bEgGo">終盤から開始</button> <button id="bEgLoad">自分の棋譜(KIF)を使う</button>' +
           '<input type="file" id="egF" multiple accept=".kif,.kifu,.txt" hidden>' +
           '</div>';
@@ -4880,14 +4882,16 @@
         }
         if (ix < 0 && curAn.worst && curAn.worst.m === m) return '最悪手';
         if (ix < 0) return '';
-        best = all[0].s;
-        sc = all[ix].s;
-        var rk = ix + 1;
-        if (ix < 5) {
-          /* 評価値が同じ手は同じ順位にする */
+        /* 同じ深さで読めた候補どうしで比べる(浅い深さの古い値と比べない) */
+        var dd = all[ix].d,
           rk = 1;
-          for (i = 0; i < all.length; i++) if (all[i].s > sc) rk++;
-        }
+        sc = all[ix].s;
+        best = sc;
+        for (i = 0; i < all.length; i++)
+          if (all[i].d === dd) {
+            if (all[i].s > sc) rk++;
+            if (all[i].s > best) best = all[i].s;
+          }
         return rk + '位' + (Math.abs(sc) > 29000 || Math.abs(best) > 29000 ? '' : ' 最善比' + (sc - best) + 'cp');
       }
 
@@ -5417,13 +5421,36 @@
       }
 
       function paintEd() {
-        var me = g('side').value === '1' ? '先手' : '後手';
         g('ed').innerHTML =
-          '<div class="er"><button data-x="v">盤面を反転</button>' +
-          '<button data-x="c">相手と交換(あなた:' + me + ')</button></div>' +
+          '<div class="er"><button data-x="v">視点を反転</button>' +
+          '<button data-x="p">盤面を反転</button>' +
+          '<button data-x="c">相手と交換</button></div>' +
           '<div class="er"><button data-x="s">手番:' + (P.side ? '後手' : '先手') + '</button>' +
           '<button data-x="i">初期配置</button><button data-x="z">全て持駒へ</button>' +
           '<button data-x="x">取消</button><button data-x="k" class="go">完了</button></div>';
+      }
+
+      /* 盤面を180度回す。mirror=false: 盤上の駒の位置だけ(持ち主・持駒・手番・あなたの位置は変えない)
+         mirror=true : 駒の持ち主・持駒・手番も入れ替える(位置=あなたの座席・視点は変えない) */
+      function rotBoard(Q, mirror) {
+        var old = Array.prototype.slice.call(Q.b),
+          i,
+          p;
+        for (i = 0; i < 81; i++) {
+          p = old[80 - i];
+          Q.b[i] = mirror && p ? p ^ 16 : p;
+        }
+        if (mirror) {
+          var th = Q.h[0];
+          Q.h[0] = Q.h[1];
+          Q.h[1] = th;
+          Q.side ^= 1;
+        }
+        for (i = 0; i < 81; i++) {
+          p = Q.b[i];
+          if (p && (p & 15) === 8) Q.k[p >> 4] = i;
+        }
+        return Q;
       }
 
       function edOp(v) {
@@ -5448,7 +5475,8 @@
             P.h[1][i] = 0;
           }
         } else if (v === 'v') viewFlip();
-        else if (v === 'c') edSwapSeat();
+        else if (v === 'p') rotBoard(P, false);
+        else if (v === 'c') rotBoard(P, true);
         paintEd();
         render();
       }
@@ -5463,7 +5491,24 @@
       }
       /* 先手/後手を、だれが指すかの名前つきで表す */
       function plName(c) {
-        if (editing) return '';
+        if (editing) return c === (g('side').value === '1' ? 1 : 0) ? 'あなた' : '';
+        var md = aiAI ? 'aivai' : mode,
+          hu = human;
+        if (md === 'vs') return c === hu ? 'あなた' : 'AI';
+        if (md === 'aivai') return c ? 'AI2' : 'AI1';
+        return c ? 'User2' : 'User1';
+      }
+
+      /* 視点の反転: 盤・持駒・先手後手の表示が、そのまま逆さになる(局面も先手後手も変わらない) */
+      function viewFlip() {
+        flip ^= 1;
+        sel = null;
+        render();
+      }
+
+      /* 先手/後手を、だれが指すかの名前つきで表す */
+      function plName(c) {
+        if (editing) return c === (g('side').value === '1' ? 1 : 0) ? 'あなた' : '';
         var md = aiAI ? 'aivai' : mode,
           hu = human;
         if (md === 'vs') return c === hu ? 'あなた' : 'AI';
@@ -6094,10 +6139,7 @@
           i,
           j;
         /* 「手のばらつき」: 序盤ほど大きく、手数が進むと小さくなる。ただし序盤は意味のない手を避けるため最大50cp */
-        if (T) {
-          T = Math.min(T * (4 / (1 + Math.exp((hist.length - 15) / 5))) * lv.k, MAXDROP);
-          if (hist.length < 12) T = Math.min(T, 50);
-        }
+        if (T) T = hist.length < 20 ? Math.min(T * (1 - hist.length / 20) * lv.k, MAXDROP, hist.length < 12 ? 50 : MAXDROP) : 0;
         /* 強さレベル: 弱いレベルほど、評価の悪い手も選ぶ。序盤は評価値の差が小さく自然さを保つため許容を小さくし、30手目で全開 */
         if (weak) T = Math.max(T, lv.T * Math.max(0.12, Math.min(1, (hist.length - 4) / 26)));
         if (!T || arr.length < 2 || T < 1) return bm;
@@ -6224,7 +6266,7 @@
         else fin();
       }
 
-      /* ===== 定跡ブック(Floodgateの高レート棋譜から作成し、VS AIで使う) ===== */
+      /* ===== 定跡ブック(wdoorの高レート棋譜から作成し、VS AIで使う) ===== */
       var BKS = { w: null, tab: 'make', busy: 0, cancel: 0, opt: null, src: '' },
         BKA = null,
         bkNote = '',
@@ -7965,7 +8007,7 @@
           } catch (err) {}
           if (i % 20 === 19) await new Promise(setTimeout);
         }
-        g('egS').textContent = egGames.length ? '棋譜: 読込済み ' + egGames.length + '局' : '棋譜: Floodgate(自動)';
+        g('egS').textContent = egGames.length ? '棋譜: 読込済み ' + egGames.length + '局' : '棋譜: wdoor(自動)';
         e.target.value = '';
       }
 
@@ -8077,8 +8119,8 @@
         return { moves: mv, n: mv.length };
       }
 
-      /* Floodgate: ランダムな年の7zを、必要な部分だけ部分取得して解凍し、棋譜を数局取り出す */
-      function egFloodgate() {
+      /* wdoor: ランダムな年の7zを、必要な部分だけ部分取得して解凍し、棋譜を数局取り出す */
+      function egWdoor() {
         return new Promise(function (res, rej) {
           var yr = BK_YEARS[(Math.random() * BK_YEARS.length) | 0],
             w,
@@ -8122,15 +8164,15 @@
           },
           games = egGames;
         if (!games.length) {
-          g('msg').textContent = 'Floodgateから棋譜を取得しています…';
+          g('msg').textContent = 'wdoorから棋譜を取得しています…';
           try {
-            games = (await egFloodgate())
+            games = (await egWdoor())
               .map(function (r) {
                 return csaMoves(r.mv);
               })
               .filter(Boolean);
           } catch (err) {
-            g('msg').textContent = 'Floodgateから取得できませんでした: ' + err.message;
+            g('msg').textContent = 'wdoorから取得できませんでした: ' + err.message;
             resume();
             return;
           }
