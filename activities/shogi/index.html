@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v55
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v56
       ============================================================
 
       【概要】
@@ -37,7 +37,7 @@
       ・モード: VS AI / AI vs AI(AI同士。学習はしない) / 研究(2人で指す)
       ・VS AI の人間側の時間: 制限なし / 切れ負け / 持ち時間+秒読み・加算
       ・AIの考慮中に盤をタッチすると、その手番を自分で指せる(VS AI・AI vs AI)。AIが先に指し終えたら、通常どおりAIの手が指される
-      ・待った / 投了 / 入玉宣言 / 中断・再開
+      ・待った / 投了 / 入玉宣言 / 中断・再開(AI vs AI の待ったは、AIが考え始めるまで0.7秒待つ)
       ・終局: 詰み・投了・千日手(連続王手の千日手は反則負け)・入玉宣言・時間切れ
       ・NNの読込が終わるまでは始まらない(【起動】参照)
 
@@ -66,10 +66,11 @@
       ・盤上の駒をタップ=選択 / 別のマスをタップ=移動(先に駒があれば、選択した駒の持ち主の持駒にして置く)
       ・選択中に同じ駒をもう一度タップ=種類切替 / 選択中に持駒エリアをタップ=その側の持駒にする / 持駒の駒をタップ=選択して盤に置く
       ・玉の上には置けない。玉は先手・後手1枚ずつ必要
+      ・「完了」は常に新しい対局を始める(選んだモード・手番・AIの強さを必ず反映)
       ・ボタン: 視点を反転 / 盤面を反転 / 相手と交換 / 手番 / 初期配置 / 全て持駒へ / 取消 / 完了
         視点を反転=表示だけを上下反転する(設定の「視点を反転」と同じ。局面も先手後手も変わらない)
-        盤面を反転=盤上の駒の位置だけを180度回す(駒の持ち主・持駒・手番・あなたの位置は変えない)
-        相手と交換=あなたの位置(座席)は変えずに、盤面と先手後手を入れ替える(駒の位置を180度回し、持ち主・持駒・手番も入れ替える)
+        盤面を反転=盤面を180度回す(駒の持ち主・持駒も入れ替わり、駒の向きも一緒に回る。手番とあなたの位置(座席)は変えない)
+        相手と交換=盤面を反転に加えて、手番(先手後手)も入れ替える(あなたの位置(座席)は変えない)
       ・編集中は、あなたの側に「(あなた)」と表示する
       ・完了=対局開始画面を開く(その局面で、モード・手番・AIの強さを選んで始める)
 
@@ -3270,24 +3271,10 @@
       };
     </script>
     <script id="egw" type="text/plain">
-      /* ===== wdoor 7z の部分取得 ===== */
-      var egIo = {
-        read: function (file, off, len) {
-          var x = new XMLHttpRequest();
-          x.open('GET', file.url, false);
-          x.responseType = 'arraybuffer';
-          x.setRequestHeader('Range', 'bytes=' + off + '-' + (off + len - 1));
-          x.send();
-          if (x.status !== 206 && x.status !== 200) throw new Error('HTTP ' + x.status);
-          var b = new Uint8Array(x.response);
-          return x.status === 200 ? b.slice(off, off + len) : b;
-        }
-      };
-
-      /* 平手・投了で終わる80手以上のCSAだけ、指し手を取り出す */
+      /* ===== wdoor 7z から、勝敗のついた棋譜を数局取り出す(定跡と同じ解凍処理) ===== */
       function egCsa(bytes) {
         var t = new TextDecoder().decode(bytes);
-        if (!/^PI\s*$/m.test(t) || /^P[1-9]/m.test(t) || !/^%TORYO/m.test(t)) return null;
+        if (!/^%(TORYO|KACHI|TIME_UP)/m.test(t) || /^P[1-9]/m.test(t)) return null;
         var mv = [],
           re = /^([+-]\d{4}[A-Z]{2})/gm,
           m;
@@ -3300,7 +3287,7 @@
           seen = 0,
           STOP = {};
         try {
-          bkwExtract7z(egIo, { url: o.url }, function (name, bytes) {
+          bkwExtract7z(bkIo, { blob: o.blob }, function (name, bytes) {
             if (!/\.csa$/i.test(name)) return;
             if (++seen <= o.skip) return;
             var mv = egCsa(bytes);
@@ -5018,8 +5005,15 @@
         g('res').hidden = true;
         g('msg').textContent = l ? hist.length + '手目 ' + l.txt + (l.inf ? ' ' + l.inf : '') : '';
         lastInfo = l ? l.txt + (l.inf ? ' ' + l.inf : '') : '';
-        next();
+        gid++;
+        clearTimeout(undoT);
+        if (aiAI) {
+          render();
+          undoT = setTimeout(next, 700);
+        } else next();
       }
+
+      var undoT = 0;
 
       function resign(c) {
         finish(sideN(c) + '投了', c ^ 1, '投了');
@@ -5430,22 +5424,20 @@
           '<button data-x="x">取消</button><button data-x="k" class="go">完了</button></div>';
       }
 
-      /* 盤面を180度回す。mirror=false: 盤上の駒の位置だけ(持ち主・持駒・手番・あなたの位置は変えない)
-         mirror=true : 駒の持ち主・持駒・手番も入れ替える(位置=あなたの座席・視点は変えない) */
-      function rotBoard(Q, mirror) {
+      /* 盤面を180度回して、駒の持ち主と持駒を入れ替える(駒の向きも一緒に回る)。flipSide=true なら手番も入れ替える。
+         あなたの位置(座席・視点)は、どちらも変えない */
+      function rotBoard(Q, flipSide) {
         var old = Array.prototype.slice.call(Q.b),
           i,
           p;
         for (i = 0; i < 81; i++) {
           p = old[80 - i];
-          Q.b[i] = mirror && p ? p ^ 16 : p;
+          Q.b[i] = p ? p ^ 16 : 0;
         }
-        if (mirror) {
-          var th = Q.h[0];
-          Q.h[0] = Q.h[1];
-          Q.h[1] = th;
-          Q.side ^= 1;
-        }
+        var th = Q.h[0];
+        Q.h[0] = Q.h[1];
+        Q.h[1] = th;
+        if (flipSide) Q.side ^= 1;
         for (i = 0; i < 81; i++) {
           p = Q.b[i];
           if (p && (p & 15) === 8) Q.k[p >> 4] = i;
@@ -5714,18 +5706,6 @@
         g('sg').hidden = true;
         var sp = sgSp;
         sgSp = null;
-        if (sp && edBackup && toSfen(sp) === toSfen(edBackup) && sgV.mode === (aiAI ? 'aivai' : mode) && sgV.side === edSide) {
-          /* 変更なし: 盤面も棋譜もそのまま、編集だけ終える */
-          P = edBackup;
-          editing = 0;
-          sel = null;
-          g('ed').hidden = true;
-          g('info').hidden = false;
-          g('msg').textContent = '';
-          if (over || paused) render();
-          else next();
-          return;
-        }
         newGame(sp);
       }
 
@@ -6061,7 +6041,7 @@
           !r.scan &&
           !r.stopped &&
           (!mp || +mp[1] === 1) &&
-          Math.abs(s) > 29000 &&
+          s > 29000 &&
           +dp[1] >= 6 &&
           YO.cur === r &&
           YO.running
@@ -8119,34 +8099,63 @@
         return { moves: mv, n: mv.length };
       }
 
-      /* wdoor: ランダムな年の7zを、必要な部分だけ部分取得して解凍し、棋譜を数局取り出す */
+      /* wdoor: 定跡と同じ方法で、ランダムな年の7zを取得(保存済みがあれば再利用)して、棋譜を数局取り出す */
+      async function egGetYear() {
+        var ys = BK_YEARS.slice().sort(function () {
+            return Math.random() - 0.5;
+          }),
+          i,
+          url,
+          hit;
+        for (i = 0; i < ys.length; i++) {
+          url = BK_MIRROR.replace('{year}', ys[i]);
+          hit = await bkCacheGet(url);
+          if (hit && (await bkIs7z(hit))) return { blob: hit, year: ys[i] };
+        }
+        url = BK_MIRROR.replace('{year}', ys[0]);
+        var onP = function (f) {
+            g('msg').textContent = 'wdoor ' + ys[0] + '年の棋譜を取得しています… ' + Math.round(f * 100) + '%';
+          },
+          blob;
+        try {
+          blob = await bkRanged(url, onP, undefined, null);
+        } catch (e1) {
+          blob = await bkStream(url, onP, undefined, null);
+        }
+        if (!(await bkIs7z(blob))) throw new Error('7zファイルではありません');
+        await bkCachePut(url, blob);
+        return { blob: blob, year: ys[0] };
+      }
+
       function egWdoor() {
-        return new Promise(function (res, rej) {
-          var yr = BK_YEARS[(Math.random() * BK_YEARS.length) | 0],
-            w,
-            tmo;
-          try {
-            w = new Worker(URL.createObjectURL(new Blob([g('bkw').textContent + g('egw').textContent], { type: 'text/javascript' })));
-          } catch (e) {
-            rej(e);
-            return;
-          }
-          var end = function (f, v) {
-            clearTimeout(tmo);
-            w.terminate();
-            f(v);
-          };
-          tmo = setTimeout(function () {
-            end(rej, new Error('時間切れ'));
-          }, 120000);
-          w.onmessage = function (e) {
-            if (e.data.t === 'eg') end(res, e.data.games);
-            else if (e.data.t === 'egerr') end(rej, new Error(e.data.txt));
-          };
-          w.onerror = function (e) {
-            end(rej, new Error(e.message || 'Worker'));
-          };
-          w.postMessage({ eg: { url: BK_MIRROR.replace('{year}', yr), skip: (Math.random() * 12000) | 0, want: 10 } });
+        return egGetYear().then(function (y) {
+          g('msg').textContent = 'wdoor ' + y.year + '年の棋譜を探しています…';
+          return new Promise(function (res, rej) {
+            var w,
+              tmo;
+            try {
+              w = new Worker(URL.createObjectURL(new Blob([g('bkw').textContent + g('egw').textContent], { type: 'text/javascript' })));
+            } catch (e) {
+              rej(e);
+              return;
+            }
+            var end = function (f, v) {
+              clearTimeout(tmo);
+              w.terminate();
+              f(v);
+            };
+            tmo = setTimeout(function () {
+              end(rej, new Error('時間切れ'));
+            }, 180000);
+            w.onmessage = function (e) {
+              if (e.data.t === 'eg') end(res, e.data.games);
+              else if (e.data.t === 'egerr') end(rej, new Error(e.data.txt));
+            };
+            w.onerror = function (e) {
+              end(rej, new Error(e.message || 'Worker'));
+            };
+            w.postMessage({ eg: { blob: y.blob, skip: (Math.random() * 8000) | 0, want: 12 } });
+          });
         });
       }
 
@@ -8177,7 +8186,7 @@
             return;
           }
           if (!games.length) {
-            g('msg').textContent = '使える棋譜が見つかりませんでした。もう一度押してください';
+            g('msg').textContent = 'wdoorの棋譜から、使える局面を取り出せませんでした。もう一度押してください';
             resume();
             return;
           }
