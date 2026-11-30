@@ -435,11 +435,26 @@
         min-height: 0;
         display: flex;
         gap: 4px;
+        container-type: size;
       }
       #cand {
         flex: 1;
         min-width: 0;
-        overflow: hidden;
+        overflow-x: auto;
+        overflow-y: hidden;
+      }
+      /* 幅がせまいときは、定跡を評価値の下に置く(評価値が隠れないように) */
+      @container (max-width: 560px) {
+        #infoRow {
+          flex-direction: column;
+        }
+        #infoRow > #bkc,
+        #info #infoRow > #bkc {
+          width: auto;
+          max-height: 40%;
+          border-left: 0;
+          border-top: 1px solid #555;
+        }
       }
       #bkc {
         flex: none;
@@ -789,6 +804,39 @@
       #ed button.go {
         background: #4a8;
         color: #fff;
+      }
+      #ed .el {
+        flex: none;
+        width: 3.2em;
+        font-size: 11px;
+        color: #9cf;
+      }
+      #ed .es {
+        font-size: 12px;
+        color: #fc6;
+        margin-bottom: 4px;
+      }
+      #sg .box {
+        max-height: 92vh;
+        overflow-y: auto;
+      }
+      #sg input[type='number'] {
+        width: 100%;
+        box-sizing: border-box;
+        font-size: 16px;
+        padding: 7px;
+        margin-top: 4px;
+      }
+      #sg .two {
+        display: flex;
+        gap: 8px;
+      }
+      #sg .two > div {
+        flex: 1;
+      }
+      #sg .two small {
+        font-size: 11px;
+        color: #aaa;
       }
       #tacT {
         position: fixed;
@@ -3272,9 +3320,13 @@
     </script>
     <script id="egw" type="text/plain">
       /* ===== wdoor 7z から、勝敗のついた棋譜を数局取り出す(定跡と同じ解凍処理) ===== */
-      function egCsa(bytes) {
+      function egCsa(bytes, minRate) {
         var t = new TextDecoder().decode(bytes);
-        if (!/^%(TORYO|KACHI|TIME_UP)/m.test(t) || /^P[1-9]/m.test(t)) return null;
+        if (!/^%(TORYO|KACHI|TIME_UP)/m.test(t)) return null;
+        var head = t.slice(0, 3000),
+          mb = /^'black_rate:.*:([0-9.]+)\s*$/m.exec(head),
+          mw = /^'white_rate:.*:([0-9.]+)\s*$/m.exec(head);
+        if (!mb || !mw || Math.min(+mb[1], +mw[1]) < minRate) return null;
         var mv = [],
           re = /^([+-]\d{4}[A-Z]{2})/gm,
           m;
@@ -3290,9 +3342,9 @@
           bkwExtract7z(bkIo, { blob: o.blob }, function (name, bytes) {
             if (!/\.csa$/i.test(name)) return;
             if (++seen <= o.skip) return;
-            var mv = egCsa(bytes);
+            var mv = egCsa(bytes, o.minRate);
             if (mv) games.push({ name: name, mv: mv });
-            if (games.length >= o.want || seen > o.skip + 6000) throw STOP;
+            if (games.length >= o.want || seen > o.skip + 12000) throw STOP;
           });
         } catch (e) {
           if (e !== STOP) {
@@ -5415,13 +5467,18 @@
       }
 
       function paintEd() {
+        var me = g('side').value === '1' ? 1 : 0,
+          tri = function (c) {
+            return c ? '△後手' : '▲先手';
+          };
         g('ed').innerHTML =
-          '<div class="er"><button data-x="v">視点を反転</button>' +
-          '<button data-x="p">盤面を反転</button>' +
-          '<button data-x="c">相手と交換</button></div>' +
-          '<div class="er"><button data-x="s">手番:' + (P.side ? '後手' : '先手') + '</button>' +
-          '<button data-x="i">初期配置</button><button data-x="z">全て持駒へ</button>' +
-          '<button data-x="x">取消</button><button data-x="k" class="go">完了</button></div>';
+          '<div class="es">あなた:' + tri(me) + ' ／ 手番:' + tri(P.side) + '</div>' +
+          '<div class="er"><span class="el">表示</span><button data-x="v">視点を反転</button></div>' +
+          '<div class="er"><span class="el">局面</span><button data-x="p">盤面を反転</button>' +
+          '<button data-x="c">相手と交換(あなた:' + tri(me ^ 1) + ')</button></div>' +
+          '<div class="er"><span class="el">手番</span><button data-x="s">' + tri(P.side) + 'の番→' + tri(P.side ^ 1) + 'に</button></div>' +
+          '<div class="er"><span class="el">駒</span><button data-x="i">初期配置</button><button data-x="z">全て持駒へ</button></div>' +
+          '<div class="er"><span class="el"></span><button data-x="x">取消</button><button data-x="k" class="go">完了</button></div>';
       }
 
       /* 盤面を180度回して、駒の持ち主と持駒を入れ替える(駒の向きも一緒に回る)。flipSide=true なら手番も入れ替える。
@@ -5468,7 +5525,12 @@
           }
         } else if (v === 'v') viewFlip();
         else if (v === 'p') rotBoard(P, false);
-        else if (v === 'c') rotBoard(P, true);
+        else if (v === 'c') {
+          /* 相手と交換: 見た目(画面上の駒の位置)は変えず、駒の持ち主・先手後手・あなたの先手後手を入れ替える */
+          rotBoard(P, true);
+          g('side').value = String((g('side').value === '1' ? 1 : 0) ^ 1);
+          flip ^= 1;
+        }
         paintEd();
         render();
       }
@@ -8154,9 +8216,15 @@
             w.onerror = function (e) {
               end(rej, new Error(e.message || 'Worker'));
             };
-            w.postMessage({ eg: { blob: y.blob, skip: (Math.random() * 8000) | 0, want: 12 } });
+            w.postMessage({ eg: { blob: y.blob, skip: (Math.random() * 3000) | 0, want: 12, minRate: egNum('egRate', 3500) } });
           });
         });
+      }
+
+      function egNum(id, d) {
+        var e = g(id),
+          v = e ? parseFloat(e.value) : NaN;
+        return isFinite(v) ? v : d;
       }
 
       async function egStart() {
@@ -8186,14 +8254,16 @@
             return;
           }
           if (!games.length) {
-            g('msg').textContent = 'wdoorの棋譜から、使える局面を取り出せませんでした。もう一度押してください';
+            g('msg').textContent = 'レート' + egNum('egRate', 3500) + '以上の棋譜が見つかりませんでした。レートを下げるか、もう一度押してください';
             resume();
             return;
           }
         }
-        var best = null,
+        var EL = egNum('egLo', 800),
+          EH = egNum('egHi', 25000),
+          best = null,
           k;
-        for (k = 1; k <= 25; k++) {
+        for (k = 1; k <= 20; k++) {
           var gm = games[(Math.random() * games.length) | 0],
             lo = Math.max(40, gm.n - 40),
             hi = gm.n - 6;
@@ -8203,19 +8273,19 @@
             j;
           for (j = 0; j < ply; j++) make(Q, gm.moves[j]);
           if (!legal(Q).length) continue;
-          g('msg').textContent = '終盤の局面を探しています… ' + k + '/25';
+          g('msg').textContent = '終盤の局面を探しています… ' + k + '/20';
           var sc = await new Promise(function (res) {
-            anaOnce(Q, 1200, res);
+            anaOnce(Q, 800, res);
           });
           /* 詰みが見えている局面は除く */
           if (sc === null || Math.abs(sc) >= 29000) continue;
           var a = Math.abs(sc);
-          if (a > EG_HI) continue;
-          if (!best || a > best.a) best = { Q: Q, s: sc, a: a };
-          if (a >= EG_LO) break;
+          if (a > EH || a < EL) continue;
+          best = { Q: Q, s: sc, a: a };
+          break;
         }
-        if (!best || best.a < 400) {
-          g('msg').textContent = '勝勢の終盤が見つかりませんでした。もう一度押すと別の局面を探します';
+        if (!best) {
+          g('msg').textContent = '評価値 ' + EL + '〜' + EH + 'cp の局面が見つかりませんでした。もう一度押すと別の局面を探します';
           resume();
           return;
         }
