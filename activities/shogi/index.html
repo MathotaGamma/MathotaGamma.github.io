@@ -41,6 +41,10 @@
       ・終局: 詰み・投了・千日手(連続王手の千日手は反則負け)・入玉宣言・時間切れ
       ・NNの読込が終わるまでは始まらない(【起動】参照)
 
+      【持ち時間】
+      制限なし / 切れ負け / 秒読み / フィッシャー(加算)。VS AI はあなたの時間、研究は先手・後手それぞれ(初期値は制限なし)。
+      対局画面の「初期局面」ボタン(局面編集・終盤から開始などで始めた対局に出る)で、平手から新しく始められる。
+
       【AIの強さ】
       ・強さレベル Lv1〜Lv10 と「無制限」。レベルごとに、探索の深さの上限、最善手との評価差の許容(Lv1=700cp 〜 Lv10=8cp)、候補の数が決まる。
         許容内の手から、評価差で重み付けして選ぶ。許容は序盤ほど小さく、30手目で全開になる。「無制限」は悪手を混ぜない
@@ -70,7 +74,7 @@
       ・ボタン: 視点を反転 / 盤面を反転 / 相手と交換 / 手番 / 初期配置 / 全て持駒へ / 取消 / 完了
         視点を反転=表示だけを上下反転する(設定の「視点を反転」と同じ。局面も先手後手も変わらない)
         盤面を反転=盤面を180度回す(駒の持ち主・持駒も入れ替わり、駒の向きも一緒に回る。手番とあなたの位置(座席)は変えない)
-        相手と交換=盤面を反転に加えて、手番(先手後手)も入れ替える(あなたの位置(座席)は変えない)
+        相手と交換=局面は変えず、盤面を上下逆に見せて、あなた(下)の先手後手を反対にする(あなたは下のまま。三角形と「(あなた)」の表示が入れ替わる)
       ・編集中は、あなたの側に「(あなた)」と表示する
       ・完了=対局開始画面を開く(その局面で、モード・手番・AIの強さを選んで始める)
 
@@ -3481,7 +3485,9 @@
         endTxt = '',
         aiAI = 0,
         evS = 0;
-      var clk = { on: 0, left: 0, by: 0, fi: 0, t0: 0 };
+      var clk = { on: 0, t0: 0, d: [{ on: 0, left: 0, by: 0, fi: 0 }, { on: 0, left: 0, by: 0, fi: 0 }] };
+      /* 研究(2人対戦)の後手の時間設定 */
+      var SG2 = { tm2: 'n', base2: '10', by2: '10', fi2: '5', base2C: '15', by2C: '7', fi2C: '7' };
       var jsGuide = null,
         manRec = 0,
         stratLine = '',
@@ -4107,7 +4113,8 @@
           [
             ['n', '制限なし'],
             ['s', '切れ負け'],
-            ['b', '持ち時間+秒読み/加算']
+            ['b', '秒読み'],
+            ['f', 'フィッシャー']
           ]
         ],
         [
@@ -4188,7 +4195,7 @@
         g('r_rnd').hidden = !(g('lv').value === '11' || (g('mode').value === 'aivai' && g('lv2').value === '11'));
         g('r_tm').hidden = g('mode').value === 'study';
         ['base', 'by', 'fi'].forEach(function (id) {
-          var show = !g('r_tm').hidden && (id === 'base' ? tmv !== 'n' : tmv === 'b');
+          var show = !g('r_tm').hidden && (id === 'base' ? tmv !== 'n' : id === 'by' ? tmv === 'b' : tmv === 'f');
           g('r_' + id).hidden = !show;
         });
         SPEC.forEach(function (sp) {
@@ -4758,7 +4765,7 @@
             mvT(x.m, 0, 1) +
             '  ' +
             fmtS(x.s) +
-            (i && diffTxt(x.s, m.list[0].s) ? '  最善比 ' + diffTxt(x.s, m.list[0].s) : '') +
+            (diffTxt(x.s, m.list[0].s) ? '  最善比 ' + diffTxt(x.s, m.list[0].s) : '') +
             '  (深度' +
             x.d +
             ')</div>';
@@ -4858,11 +4865,17 @@
         var hs = g('side').value;
         human = aiAI ? 2 : hs === 'r' ? (Math.random() < 0.5 ? 0 : 1) : +hs;
         flip = mode === 'vs' && human === 1 ? 1 : 0;
-        var t = g('tm').value;
-        clk.on = mode === 'vs' && !aiAI && t !== 'n';
-        clk.left = num('base') * 60000;
-        clk.by = t === 'b' ? num('by') * 1000 : 0;
-        clk.fi = t === 'b' ? num('fi') * 1000 : 0;
+        var sv = function (k) {
+            return SG2[k] === 'c' ? +SG2[k + 'C'] : +SG2[k];
+          },
+          mk1 = function (tmv, base, by, fi) {
+            return { on: tmv !== 'n', left: base * 60000, by: tmv === 'b' ? by * 1000 : 0, fi: tmv === 'f' ? fi * 1000 : 0 };
+          },
+          off = { on: 0, left: 0, by: 0, fi: 0 },
+          c0 = mk1(g('tm').value, num('base'), num('by'), num('fi')),
+          c1 = mk1(SG2.tm2, sv('base2'), sv('by2'), sv('fi2'));
+        clk.d = aiAI ? [off, off] : mode === 'vs' ? (human === 1 ? [off, c0] : [c0, off]) : [c0, c1];
+        clk.on = !aiAI && (clk.d[0].on || clk.d[1].on) ? 1 : 0;
         g('cand').innerHTML = '';
         g('menu').hidden = true;
         renderBtns();
@@ -4969,6 +4982,7 @@
         }
         if (paused || editing) return;
         turnT0 = Date.now();
+        clk.t0 = Date.now();
         curAn = null;
         manRec = 0;
         renderBtns();
@@ -5019,7 +5033,7 @@
             if (mateK(all[i].s) > mateK(sc) || (mateK(all[i].s) === mateK(sc) && all[i].s > sc)) rk++;
             if (mateK(all[i].s) > mateK(best) || (mateK(all[i].s) === mateK(best) && all[i].s > best)) best = all[i].s;
           }
-        return rk + '位' + (rk > 1 && diffTxt(sc, best) ? ' 最善比 ' + diffTxt(sc, best) : '');
+        return rk + '位' + (diffTxt(sc, best) ? ' 最善比 ' + diffTxt(sc, best) : '');
       }
 
       /* 指した手が候補(上位5手)に無いとき、その手だけをやねうら王で短時間評価して、順位と最善比を出す */
@@ -5097,7 +5111,7 @@
           inf = bkNote;
           bkNote = '';
         }
-        if (clk.on && pc === human) clk.left = Math.max(0, clk.left - (Date.now() - clk.t0)) + clk.fi;
+        if (clk.on && clk.d[pc].on) clk.d[pc].left = Math.max(0, clk.d[pc].left - (Date.now() - clk.t0)) + clk.d[pc].fi;
         var ent = { m: m, cap: cap, kif: kif, txt: txt, c: pc, t: el, inf: inf, ev: evb, bm: curAn ? curAn.bm : '' };
         hist.push(ent);
         lastInfo = txt + (inf ? ' ' + inf : '');
@@ -5162,7 +5176,7 @@
       }
 
       function renderBtns() {
-        var h = '<button id="bNew">新規</button>',
+        var h = '<button id="bNew">新規</button>' + (startSfen ? '<button data-a="h">初期局面</button>' : ''),
           end = over || paused;
         if (mode === 'study') {
           [0, 1].forEach(function (c) {
@@ -5324,27 +5338,39 @@
         return ((s / 60) | 0) + ':' + String(s % 60).padStart(2, '0');
       }
       setInterval(function () {
-        if (!clk.on || over || mode !== 'vs') {
+        if (!clk.on || over || editing) {
           g('clk').textContent = '';
           return;
         }
-        if (P.side !== human) {
-          g('clk').textContent = '持ち ' + fmtT(clk.left);
-          return;
+        var out = [],
+          i,
+          d,
+          rem,
+          b,
+          lab;
+        for (i = 0; i < 2; i++) {
+          d = clk.d[i];
+          if (!d.on) continue;
+          lab = mode === 'study' ? (i ? '☖' : '☗') : '持ち ';
+          if (P.side !== i) {
+            out.push(lab + fmtT(d.left));
+            continue;
+          }
+          rem = d.left - (Date.now() - clk.t0);
+          if (rem > 0) {
+            out.push(lab + fmtT(rem));
+            continue;
+          }
+          b = d.by + rem;
+          if (b <= 0) {
+            g('clk').textContent = '0:00';
+            finish('時間切れ', i ^ 1, '切れ負け');
+            return;
+          }
+          out.push((mode === 'study' ? lab : '') + '秒読み ' + Math.ceil(b / 1000));
         }
-        var rem = clk.left - (Date.now() - clk.t0);
-        if (rem > 0) {
-          g('clk').textContent = '持ち ' + fmtT(rem);
-          return;
-        }
-        var b = clk.by + rem;
-        if (b <= 0) {
-          finish('時間切れ', human ^ 1, '切れ負け');
-          g('clk').textContent = '0:00';
-          return;
-        }
-        g('clk').textContent = '秒読み ' + Math.ceil(b / 1000);
-      }, 100);
+        g('clk').textContent = out.join(' ');
+      }, 200);
 
       /* 駒+マスの指定(P7f / P76 / 歩76 / 成香1d / +B22)の解釈。定跡の囲い検索で使う */
       var PTYPE = { p: 1, l: 2, n: 3, s: 4, g: 5, b: 6, r: 7, k: 8 };
@@ -5618,9 +5644,9 @@
         } else if (v === 'v') viewFlip();
         else if (v === 'p') rotBoard(P, false);
         else if (v === 'c') {
-          /* 相手と交換: 盤面を180度回して駒の持ち主を入れ替え、手番とあなたの先手後手も反対にする(視点は変えない) */
-          rotBoard(P, true);
+          /* 相手と交換: 局面は変えず、盤面を上下逆に見せて、あなた(下)の先手後手を反対にする。あなたは下のまま */
           g('side').value = String((g('side').value === '1' ? 1 : 0) ^ 1);
+          flip ^= 1;
         }
         paintEd();
         render();
@@ -5838,6 +5864,9 @@
         SGC.forEach(function (k) {
           sgV[k + 'C'] = g(k + 'C').value;
         });
+        for (var k2 in SG2) sgV[k2] = SG2[k2];
+        if (sgV.by === '0') sgV.by = '10';
+        if (sgV.fi === '0') sgV.fi = '5';
         if (pre) for (var k in pre) sgV[k] = pre[k];
         g('menu').hidden = true;
         sgPaint();
@@ -5872,14 +5901,15 @@
           h += sgLock
             ? '<div class="row"><b>あなたの手番</b><div style="font-size:16px;color:#fc6">' + (V.side === '1' ? '後手' : '先手') + '(勝勢の側で固定)</div></div>'
             : '<div class="row"><b>あなたの手番</b>' + seg('side', [['0', '先手'], ['1', '後手'], ['r', 'ランダム']]) + '</div>';
-        if (vs) {
-          h += '<div class="row"><b>あなたの時間</b>' + seg('tm', [['n', '制限なし'], ['s', '切れ負け'], ['b', '持ち時間+秒読み']]) + '</div>';
-          if (V.tm !== 'n') h += '<div class="row"><b>持ち時間(分)</b>' + seg('base', [['1', '1'], ['3', '3'], ['5', '5'], ['10', '10'], ['c', '任意']]) + (V.base === 'c' ? inp('baseC', '分') : '') + '</div>';
-          if (V.tm === 'b') {
-            h += '<div class="row"><b>秒読み(秒)</b>' + seg('by', [['0', 'なし'], ['5', '5'], ['10', '10'], ['20', '20'], ['30', '30'], ['c', '任意']]) + (V.by === 'c' ? inp('byC', '秒') : '') + '</div>';
-            h += '<div class="row"><b>1手ごとの加算(秒)</b>' + seg('fi', [['0', 'なし'], ['3', '+3'], ['5', '+5'], ['c', '任意']]) + (V.fi === 'c' ? inp('fiC', '秒') : '') + '</div>';
-          }
-        }
+        var tmRows = function (sx, title) {
+          var r = '<div class="row"><b>' + title + '</b>' + seg('tm' + sx, [['n', '制限なし'], ['s', '切れ負け'], ['b', '秒読み'], ['f', 'フィッシャー']]) + '</div>';
+          if (V['tm' + sx] !== 'n') r += '<div class="row"><b>持ち時間(分)</b>' + seg('base' + sx, [['1', '1'], ['3', '3'], ['5', '5'], ['10', '10'], ['c', '任意']]) + (V['base' + sx] === 'c' ? inp('base' + sx + 'C', '分') : '') + '</div>';
+          if (V['tm' + sx] === 'b') r += '<div class="row"><b>秒読み(秒)</b>' + seg('by' + sx, [['5', '5'], ['10', '10'], ['20', '20'], ['30', '30'], ['c', '任意']]) + (V['by' + sx] === 'c' ? inp('by' + sx + 'C', '秒') : '') + '</div>';
+          if (V['tm' + sx] === 'f') r += '<div class="row"><b>1手ごとの加算(秒)</b>' + seg('fi' + sx, [['3', '+3'], ['5', '+5'], ['10', '+10'], ['c', '任意']]) + (V['fi' + sx] === 'c' ? inp('fi' + sx + 'C', '秒') : '') + '</div>';
+          return r;
+        };
+        if (vs) h += tmRows('', 'あなたの時間');
+        if (V.mode === 'study') h += tmRows('', '先手の時間') + tmRows('2', '後手の時間');
         if (ai) {
           if (av) h += '<div class="row"><b>AIの強さ</b><div class="two"><div><small>AI1(先手)</small>' + sel('lv', 'lv') + '</div><div><small>AI2(後手)</small>' + sel('lv2', 'lv') + '</div></div></div>';
           else h += '<div class="row"><b>AIの強さ</b>' + sel('lv', 'lv') + '</div>';
@@ -5913,6 +5943,7 @@
         SGC.forEach(function (k) {
           g(k + 'C').value = sgV[k + 'C'];
         });
+        for (var k2 in SG2) SG2[k2] = sgV[k2];
         bootDlg = 0;
         menuVis();
         g('sg').hidden = true;
@@ -8565,6 +8596,9 @@
         else if (b.dataset.a === 's') toStudy();
         else if (b.dataset.a === 'e') startEdit();
         else if (b.dataset.a === 'k') openBook();
+        else if (b.dataset.a === 'h') {
+          if (confirm('初期局面(平手)から新しい対局を始めます。よろしいですか？')) newGame();
+        }
       };
       window.addEventListener('resize', layoutSoon);
       window.addEventListener('orientationchange', layoutSoon);
