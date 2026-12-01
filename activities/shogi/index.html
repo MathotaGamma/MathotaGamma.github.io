@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v59
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v60
       ============================================================
 
       【概要】
@@ -6046,7 +6046,7 @@
         h += '<div class="row"><b>モード</b>' + seg('mode', [['vs', 'VS AI'], ['aivai', 'AI vs AI'], ['study', '研究']]) + '</div>';
         if (vs)
           h += sgLock
-            ? '<div class="row"><b>あなたの手番</b><div style="font-size:16px;color:#fc6">' + (V.side === '1' ? '後手' : '先手') + '(勝勢の側で固定)</div></div>'
+            ? '<div class="row"><b>あなたの手番</b><div style="font-size:16px;color:#fc6">' + (V.side === '1' ? '後手' : '先手') + '</div></div>'
             : '<div class="row"><b>あなたの手番</b>' + seg('side', [['0', '先手'], ['1', '後手'], ['r', 'ランダム']]) + '</div>';
         var tmRows = function (sx, title) {
           var r = '<div class="row"><b>' + title + '</b>' + seg('tm' + sx, [['n', '制限なし'], ['s', '切れ負け'], ['b', '秒読み'], ['f', 'フィッシャー']]) + '</div>';
@@ -6358,7 +6358,7 @@
             : 'go depth ' + (r.dcap ? Math.min(D, r.dcap) : D)
         );
         clearTimeout(YO.gt);
-        if (r.play)
+        if (!r.ex)
           YO.gt = setTimeout(
             function () {
               if (YO.cur !== r || !YO.running) return;
@@ -6649,6 +6649,10 @@
         var m = u2m(u),
           ls = legal(P);
         if (ls.indexOf(m) < 0) m = ls[0];
+        if (!Object.keys(r.mv).length) {
+          r.mv[m] = { m: m, s: r.ev == null ? 0 : r.ev, d: 0, k: 1, pv: [u] };
+          yoPaint(r, 1);
+        }
         var gm = r.guide ? guideChoose(r, m) : 0;
         m =
           gm ||
@@ -8619,8 +8623,7 @@
         sgSp = null;
         g('sg').innerHTML =
           '<div class="box"><h3>終盤練習の棋譜の条件</h3>' +
-          (egGames.length ? '<div class="hint" style="font-size:12px;color:#fc6">自分の棋譜(' + egGames.length + '局)を使います。レートは使いません</div>' : '') +
-          '<div class="row"><b>最低レート(両者のうち低い方)</b><input type="number" id="egRate" value="' + EGV.egRate + '"></div>' +
+                    '<div class="row"><b>最低レート(両者のうち低い方)</b><input type="number" id="egRate" value="' + EGV.egRate + '"></div>' +
           '<div class="row"><b>局面の評価値(手番側から見て)</b><div class="two"><div><small>最小 cp</small><input type="number" id="egLo" value="' + EGV.egLo + '"></div><div><small>最大 cp</small><input type="number" id="egHi" value="' + EGV.egHi + '"></div></div></div>' +
           '<div class="go"><button data-k="cancel">キャンセル</button><button data-k="egGo" class="main">解析開始</button></div></div>';
         g('sg').hidden = false;
@@ -8780,7 +8783,7 @@
       layout();
       newGame();
       bootDlg = 1;
-      openStart(null, null, 'ようこそ。対局の設定');
+      openStart(null);
     </script>
   </body>
 </html>
