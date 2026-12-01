@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v58
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v59
       ============================================================
 
       【概要】
@@ -738,6 +738,11 @@
       #tac .k1 {
         color: #4dd0e1;
         margin-right: 8px;
+      }
+      .hand .tt {
+        font-size: 0.7em;
+        color: #fc6;
+        margin-right: 6px;
       }
       .hand .sd {
         font-size: 0.8em;
@@ -3998,7 +4003,92 @@
         return !e || e.checked;
       }
 
+      /* ===== 効果音(Web Audioで作る。音源ファイルは不要) ===== */
+      var sndCtx = null;
+
+      function sndGet() {
+        var C = window.AudioContext || window.webkitAudioContext;
+        if (!C) return null;
+        if (!sndCtx) {
+          try {
+            sndCtx = new C();
+          } catch (e) {
+            return null;
+          }
+        }
+        if (sndCtx.state === 'suspended') sndCtx.resume();
+        return sndCtx;
+      }
+
+      function sndTone(c, t, f0, f1, dur, vol, type) {
+        var o = c.createOscillator(),
+          gn = c.createGain();
+        o.type = type || 'sine';
+        o.frequency.setValueAtTime(f0, t);
+        if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+        gn.gain.setValueAtTime(0.0001, t);
+        gn.gain.exponentialRampToValueAtTime(vol, t + 0.005);
+        gn.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(gn);
+        gn.connect(c.destination);
+        o.start(t);
+        o.stop(t + dur + 0.02);
+      }
+
+      /* 駒を盤に打つ「パチッ」 */
+      function sndClack(c, t, freq, vol) {
+        var n = Math.floor(c.sampleRate * 0.04),
+          b = c.createBuffer(1, n, c.sampleRate),
+          d = b.getChannelData(0),
+          i;
+        for (i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+        var s = c.createBufferSource(),
+          fl = c.createBiquadFilter(),
+          gn = c.createGain();
+        s.buffer = b;
+        fl.type = 'bandpass';
+        fl.frequency.value = freq;
+        fl.Q.value = 1.2;
+        gn.gain.value = vol;
+        s.connect(fl);
+        fl.connect(gn);
+        gn.connect(c.destination);
+        s.start(t);
+      }
+
+      /* kind: move(動かす) / drop(置く) / cap(取る) / check(王手) / castle(囲い) */
+      function snd(kind, delay) {
+        var el = g('sndOn');
+        if (el && !el.checked) return;
+        var c = sndGet();
+        if (!c) return;
+        var t = c.currentTime + 0.01 + (delay || 0);
+        if (kind === 'move') {
+          sndClack(c, t, 1800, 1.1);
+          sndTone(c, t, 210, 110, 0.09, 0.3, 'triangle');
+        } else if (kind === 'drop') {
+          sndClack(c, t, 1200, 1.0);
+          sndTone(c, t, 160, 90, 0.11, 0.32, 'triangle');
+        } else if (kind === 'cap') {
+          sndClack(c, t, 1500, 1.4);
+          sndTone(c, t, 200, 80, 0.13, 0.4, 'triangle');
+          sndClack(c, t + 0.09, 2200, 1.0);
+        } else if (kind === 'check') {
+          sndTone(c, t, 880, 0, 0.16, 0.22, 'sine');
+          sndTone(c, t + 0.14, 1175, 0, 0.28, 0.22, 'sine');
+        } else if (kind === 'castle') {
+          [523, 659, 784, 1047].forEach(function (fr, i) {
+            sndTone(c, t + i * 0.09, fr, 0, 0.3, 0.16, 'triangle');
+          });
+        }
+      }
+      /* 最初のタッチで音を使えるようにする(iPad・スマホの制限のため) */
+      ['pointerdown', 'touchstart', 'keydown'].forEach(function (ev) {
+        document.addEventListener(ev, sndGet, { once: true, passive: true });
+      });
+
       function tacToast(list) {
+        snd('castle', 0.3 + (hChk.length && hChk[hChk.length - 1] ? 0.35 : 0));
         var el = g('tacT');
         el.innerHTML = list
           .map(function (x) {
@@ -4244,6 +4334,7 @@
           '<div class="grp"><h4>② 表示・操作</h4>' +
           '<label class="chk"><input type="checkbox" id="showU" checked> 自分の手番で候補手を表示</label>' +
           '<label class="chk"><input type="checkbox" id="showA" checked> AIの手番で候補手を表示</label>' +
+          '<label class="chk"><input type="checkbox" id="sndOn" checked> 効果音(動かす・取る・打つ・王手・囲い)</label>' +
           '<button id="bFlip">視点を反転</button>' +
           '</div>';
         h +=
@@ -5137,6 +5228,8 @@
         last = { f: m & 127, t: (m >> 7) & 127 };
         sel = null;
         g('msg').textContent = hist.length + '手目 ' + txt + (inf ? ' ' + inf : '');
+        snd((m & 127) === 81 ? 'drop' : cap ? 'cap' : 'move');
+        if (hChk[hChk.length - 1]) snd('check', 0.12);
         render();
         if (judge()) return;
         if (needEv) {
@@ -5346,8 +5439,9 @@
                 (n > 1 ? n : '') +
                 '</span>';
           }
-          g('h' + row).innerHTML = '<b class="sd">' + (c ? '△後手' : '▲先手') + (plName(c) ? '(' + plName(c) + ')' : '') + '</b> ' + h;
+          g('h' + row).innerHTML = '<b class="sd">' + (c ? '△後手' : '▲先手') + (plName(c) ? '(' + plName(c) + ')' : '') + '</b><span class="tt" data-c="' + c + '"></span> ' + h;
         });
+        ttUpdate();
       }
 
       function fmtT(ms) {
@@ -5389,39 +5483,41 @@
         g('clk').textContent = mode === 'study' ? out.join(' ') : '';
       }, 200);
 
-      /* AIの思考時間(経過と残り)と、あなたの残り時間 */
-      setInterval(function () {
-        var el = g('tmr'),
+      /* 名前の右に、持ち時間(残り)とAIの思考時間(経過と残り)を表示する */
+      function ttUpdate() {
+        var els = document.querySelectorAll('.tt'),
           now = Date.now(),
-          aiTurn,
+          i,
+          c,
+          d,
+          tx,
+          rem,
           ms,
           sp,
-          left,
-          right = '',
-          d,
-          rem;
-        if (over || editing || paused || nnWait || mode !== 'vs' || document.hidden) {
-          if (!el.hidden) el.hidden = true;
-          return;
-        }
-        aiTurn = aiAI || P.side !== human;
-        ms = num('ai') * 1000;
-        sp = now - turnT0;
-        if (aiTurn) {
-          left = (aiAI ? (P.side ? 'AI2' : 'AI1') : 'AI') + ' 思考 ' + (sp / 1000).toFixed(1) + '秒';
-          left += ms ? ' / ' + ms / 1000 + '秒(残り ' + Math.max(0, (ms - sp) / 1000).toFixed(1) + '秒)' : '(深さで決める)';
-        } else left = 'AI 待機中';
-        if (!aiAI) {
-          d = clk.d[human];
-          if (!d.on) right = 'あなた 制限なし' + (aiTurn ? '' : ' (考慮 ' + Math.floor(sp / 1000) + '秒)');
-          else {
-            rem = aiTurn ? d.left : d.left - (now - clk.t0);
-            if (rem > 0) right = 'あなた 残り ' + fmtT(rem);
-            else right = 'あなた 秒読み ' + Math.max(0, Math.ceil((d.by + rem) / 1000));
+          mv,
+          isAI;
+        for (i = 0; i < els.length; i++) {
+          c = +els[i].dataset.c;
+          d = clk.d[c];
+          tx = '';
+          if (!editing && (mode === 'vs' || mode === 'study')) {
+            mv = !over && !paused && !nnWait && P.side === c;
+            sp = now - turnT0;
+            isAI = aiAI || (mode === 'vs' && c !== human);
+            if (isAI) {
+              ms = num('ai') * 1000;
+              if (mv) tx = '思考' + (sp / 1000).toFixed(1) + '秒' + (ms ? ' 残' + Math.max(0, (ms - sp) / 1000).toFixed(1) + '秒' : '(深さ)');
+              else tx = ms ? ms / 1000 + '秒/手' : '深さで決定';
+            } else if (d.on) {
+              rem = mv ? d.left - (now - clk.t0) : d.left;
+              tx = rem > 0 ? '残り' + fmtT(rem) : '秒読み' + Math.max(0, Math.ceil((d.by + rem) / 1000));
+            } else tx = '制限なし';
           }
+          els[i].textContent = tx ? ' ⏱' + tx : '';
         }
-        el.hidden = false;
-        el.innerHTML = '<span>' + left + '</span><span>' + right + '</span>';
+      }
+      setInterval(function () {
+        if (!document.hidden) ttUpdate();
       }, 250);
 
       /* 駒+マスの指定(P7f / P76 / 歩76 / 成香1d / +B22)の解釈。定跡の囲い検索で使う */
