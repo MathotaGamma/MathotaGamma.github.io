@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v61
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v63
       ============================================================
 
       【概要】
@@ -183,6 +183,63 @@
       }
       #btns {
         order: 8;
+      }
+      #rvb {
+        order: 7;
+        width: var(--pw);
+        flex: none;
+      }
+      #rvb[hidden] {
+        display: none;
+      }
+      #rvb svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      #rvb .rr {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 5px;
+        margin-top: 3px;
+      }
+      #rvb button {
+        font-size: 14px;
+        padding: 5px 10px;
+      }
+      #rvt {
+        position: fixed;
+        inset: 0;
+        background: #1d1d1df5;
+        overflow-y: auto;
+        padding: 10px;
+        box-sizing: border-box;
+        z-index: 6;
+      }
+      #rvt[hidden] {
+        display: none;
+      }
+      #rvt .gr {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+        gap: 6px;
+        margin: 8px 0;
+      }
+      #rvt button {
+        font-size: 14px;
+        padding: 9px 6px;
+      }
+      #rvt .it {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        margin: 4px 0;
+        font-size: 14px;
+      }
+      #rvt .it span {
+        flex: 1;
       }
       #tmr {
         order: 1;
@@ -991,6 +1048,7 @@
           </div>
         </div>
         <div id="ed" hidden></div>
+        <div id="rvb" hidden></div>
         <div id="btns"></div>
       </div>
     </div>
@@ -998,6 +1056,7 @@
     <div id="tacT" hidden></div>
     <div id="menu" hidden></div>
     <div id="bk" hidden></div>
+    <div id="rvt" hidden></div>
     <div id="evg" hidden></div>
     <div id="ask" hidden>
       <button id="aY">成</button>
@@ -4170,6 +4229,7 @@
         var pw = Math.min(inW, 560);
         app.style.setProperty('--pw', pw + 'px');
         var bh = g('btns').offsetHeight + (g('tac').hidden ? 0 : g('tac').offsetHeight + 4);
+        bh += g('rvb').hidden ? 0 : g('rvb').offsetHeight + 4;
         var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, g('ed').offsetHeight + 8) : 48) + 12 + 4;
         var cP = Math.min((inW - 4) / 9, (inH - fixedH) / 10.7);
         var cL = Math.min((inW - 240) / 9, (inH - 8) / 10.7);
@@ -4335,6 +4395,7 @@
           '<label class="chk"><input type="checkbox" id="showU" checked> 自分の手番で候補手を表示</label>' +
           '<label class="chk"><input type="checkbox" id="showA" checked> AIの手番で候補手を表示</label>' +
           '<label class="chk"><input type="checkbox" id="sndOn" checked> 効果音</label>' +
+          '<label class="chk"><input type="checkbox" id="myUse"> AIが自分用定跡を使う</label>' +
           '<label class="chk"><input type="checkbox" id="spkOn" checked> 読み上げ</label>' +
           '<button id="bFlip">視点を反転</button>' +
           '</div>';
@@ -4356,7 +4417,7 @@
           '</div>';
         h +=
           '<div class="grp"><h4>⑥ その他</h4>' +
-          '<button id="bEdit">局面編集</button> <button id="bKif">棋譜(.kif)出力</button> <button id="bEvg">評価値グラフ</button>' +
+          '<button id="bRvT">研究ツール</button> <button id="bEdit">局面編集</button> <button id="bKif">棋譜(.kif)出力</button> <button id="bEvg">評価値グラフ</button>' +
           '</div>';
         h +=
           '<div class="grp"><h4>⑦ 終盤から開始</h4>' +
@@ -4707,6 +4768,7 @@
       }
 
       function think(play) {
+        if (play && mbPlay()) return;
         if (play && bkTry()) return;
         if (YO.state === 'ok') {
           yoThink(play);
@@ -4865,9 +4927,15 @@
             (m.info || '') +
             ' (手番側の評価値)' +
             '</div>';
+        var dm = 0;
+        m.list.slice(0, n).forEach(function (x) {
+          dm = Math.max(dm, x.d);
+        });
         m.list.slice(0, n).forEach(function (x, i) {
           h +=
-            '<div>' +
+            '<div' +
+            (x.d < dm - 1 ? ' style="opacity:.5;font-weight:300"' : '') +
+            '>' +
             (i + 1) +
             '位 ' +
             (P.side ? '△' : '▲') +
@@ -4909,8 +4977,8 @@
           '\n' +
           (startSfen ? bodText(startP) : '') +
           '手数----指手---------消費時間--\n';
-        hist.forEach(function (h, i) {
-          var sec = Math.round(h.t / 1000);
+        fullRec().forEach(function (h, i) {
+          var sec = Math.round((h.t || 0) / 1000);
           tot[h.c] += sec;
           t +=
             String(i + 1).padStart(4, ' ') +
@@ -4929,7 +4997,7 @@
             ')\n' +
             (h.inf ? '*' + h.inf + '\n' : '');
         });
-        if (over && endKif) t += String(hist.length + 1).padStart(4, ' ') + ' ' + endKif + '\n' + endTxt + '\n';
+        if (over && endKif) t += String(fullRec().length + 1).padStart(4, ' ') + ' ' + endKif + '\n' + endTxt + '\n';
         var a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' }));
         a.download = 'shogi_' + Date.now() + '.kif';
@@ -4937,7 +5005,22 @@
       }
 
       /* --- 対局進行 --- */
-      var nnSp = null;
+      var nnSp = null,
+        rv = 0,
+        rvNext = 0,
+        fut = [],
+        rvMain = null,
+        rvT = 0,
+        rvAuto = 0,
+        rvBatch = 0,
+        rvEndEv = null,
+        rvSec = '',
+        gameT0 = 0;
+
+      /* 研究中は、戻した手(fut)も含めた全体が棋譜 */
+      function fullRec() {
+        return rv && fut.length ? hist.concat(fut.slice().reverse()) : hist;
+      }
 
       function newGame(sp, keep) {
         nnSp = nnWait ? sp || null : null;
@@ -4947,6 +5030,14 @@
         tacSeen = [{}, {}];
         aiAI = g('mode').value === 'aivai' ? 1 : 0;
         mode = aiAI ? 'vs' : g('mode').value;
+        rv = rvNext && mode === 'study' ? 1 : 0;
+        rvNext = 0;
+        fut = [];
+        rvMain = null;
+        rvEndEv = null;
+        rvAuto = 0;
+        rvBatch = 0;
+        gameT0 = Date.now();
         sel = null;
         last = null;
         over = 0;
@@ -4984,13 +5075,13 @@
           c0 = mk1(g('tm').value, num('base'), num('by'), num('fi')),
           c1 = mk1(SG2.tm2, sv('base2'), sv('by2'), sv('fi2'));
         clk.d = aiAI ? [off, off] : mode === 'vs' ? (human === 1 ? [off, c0] : [c0, off]) : [c0, c1];
-        clk.on = !aiAI && (clk.d[0].on || clk.d[1].on) ? 1 : 0;
+        clk.on = !aiAI && !rv && (clk.d[0].on || clk.d[1].on) ? 1 : 0;
         g('cand').innerHTML = '';
         g('menu').hidden = true;
         renderBtns();
         g('evB').style.width = '50%';
         g('evT').textContent = '形勢';
-        g('msg').textContent = aiAI ? 'AI vs AI' : mode === 'vs' ? 'あなたは' + (human ? '後手' : '先手') : '研究';
+        g('msg').textContent = aiAI ? 'AI vs AI' : mode === 'vs' ? 'あなたは' + (human ? '後手' : '先手') : rv ? '研究' : '人間 vs 人間';
         next();
       }
 
@@ -5022,6 +5113,7 @@
           '(タップで閉じる)</small>' +
           evSvg(300, 120);
         el.hidden = false;
+        saveGame();
         renderBtns();
         if (busy) {
           W.postMessage({ cmd: 'stop' });
@@ -5084,6 +5176,7 @@
       }
 
       function next() {
+        if (rvBatch) return;
         render();
         if (nnWait) {
           g('msg').textContent = 'NN読込中…';
@@ -5220,6 +5313,7 @@
           inf = bkNote;
           bkNote = '';
         }
+        if (fut.length) fut = [];
         if (clk.on && clk.d[pc].on) clk.d[pc].left = Math.max(0, clk.d[pc].left - (Date.now() - clk.t0)) + clk.d[pc].fi;
         var ent = { m: m, cap: cap, kif: kif, txt: txt, c: pc, t: el, inf: inf, ev: evb, bm: curAn ? curAn.bm : '' };
         hist.push(ent);
@@ -5289,39 +5383,24 @@
       function renderBtns() {
         var h = '<button id="bNew">新規</button>' + (startSfen ? '<button data-a="h">初期局面</button>' : ''),
           end = over || paused;
-        if (mode === 'study') {
+        if (rv) {
+        } else if (mode === 'study') {
           [0, 1].forEach(function (c) {
             var m2 = c ? '☖' : '☗';
-            h +=
-              '<button data-a="u" data-c="' +
-              c +
-              '">' +
-              m2 +
-              '待った</button><button data-a="r" data-c="' +
-              c +
-              '">' +
-              m2 +
-              '投了</button>';
+            h += '<button data-a="u" data-c="' + c + '">' + m2 + '待った</button><button data-a="r" data-c="' + c + '">' + m2 + '投了</button>';
           });
-          h += '<button data-a="d">宣言</button>';
+          h += '<button data-a="d">宣言</button><button data-a="s">研究</button>';
         } else if (mode === 'vs' && aiAI) {
-          h +=
-            '<button data-a="u" data-c="' + (hist.length ? hist[hist.length - 1].c : 0) + '">待った</button>' +
-            (over ? '<button data-a="s">研究へ</button>' : paused ? '<button data-a="c">再開</button>' : '<button data-a="p">中断</button>');
+          h += '<button data-a="u" data-c="' + (hist.length ? hist[hist.length - 1].c : 0) + '">待った</button>' + (over ? '' : paused ? '<button data-a="c">再開</button>' : '<button data-a="p">中断</button>') + '<button data-a="s">研究</button>';
         } else if (mode === 'vs') {
           h += '<button data-a="u" data-c="' + human + '">待った</button>';
-          if (!end) {
-            h +=
-              '<button data-a="r" data-c="' +
-              human +
-              '">投了</button><button data-a="d">宣言</button><button data-a="p">中断</button>';
-          } else
-            h +=
-              (paused ? '<button data-a="c">再開</button>' : '') +
-              '<button data-a="s">研究へ</button>';
+          if (!end) h += '<button data-a="r" data-c="' + human + '">投了</button><button data-a="d">宣言</button><button data-a="p">中断</button>';
+          else if (paused) h += '<button data-a="c">再開</button>';
+          h += '<button data-a="s">研究</button>';
         }
         h += '<button id="bMenu">☰</button>';
         g('btns').innerHTML = h;
+        rvPaint();
       }
 
       function canPlay() {
@@ -5443,6 +5522,7 @@
           g('h' + row).innerHTML = '<b class="sd">' + (c ? '△後手' : '▲先手') + (plName(c) ? '(' + plName(c) + ')' : '') + '</b><span class="tt" data-c="' + c + '"></span> ' + h;
         });
         ttUpdate();
+        rvPaint();
       }
 
       function fmtT(ms) {
@@ -5542,7 +5622,7 @@
           c = +els[i].dataset.c;
           d = clk.d[c];
           tx = '';
-          if (!editing && (mode === 'vs' || mode === 'study')) {
+          if (!editing && !rv && (mode === 'vs' || mode === 'study')) {
             mv = !over && !paused && !nnWait && P.side === c;
             sp = now - turnT0;
             isAI = aiAI || (mode === 'vs' && c !== human);
@@ -5660,18 +5740,522 @@
         next();
       }
 
+      /* ===== 研究: 棋譜の移動・グラフ・一括解析・悪手・以前の対局・自分用定跡 ===== */
+      var rvAutoT = 0,
+        rvMsg = '';
+
+      function saveGame() {
+        if (startSfen || !hist.length) return;
+        try {
+          var arr = JSON.parse(localStorage.getItem('shogiGames') || '[]'),
+            rec = fullRec(),
+            e = { id: gameT0, t: Date.now(), n: rec.length, res: over ? endTxt : '', moves: rec.map(function (h) { return h.m; }) },
+            k;
+          for (k = 0; k < arr.length; k++)
+            if (arr[k].id === e.id) {
+              arr.splice(k, 1);
+              break;
+            }
+          arr.unshift(e);
+          arr.length = Math.min(arr.length, 30);
+          localStorage.setItem('shogiGames', JSON.stringify(arr));
+        } catch (err) {}
+      }
+
+      function rvPaint() {
+        var el = g('rvb');
+        if (!rv || mode !== 'study' || editing) {
+          if (!el.hidden) {
+            el.hidden = true;
+            layoutSoon();
+          }
+          return;
+        }
+        var w = Math.min(window.innerWidth - 8, 560),
+          n = hist.length + fut.length,
+          x = 30 + (n ? (hist.length / n) * (w - 40) : 0),
+          svg = evSvg(w, 70).replace('</svg>', '<line x1="' + x + '" x2="' + x + '" y1="10" y2="52" stroke="#4f4" stroke-width="2"/></svg>');
+        el.innerHTML =
+          '<div>' + svg + '</div><div class="rr"><button data-r="first">⏮</button><button data-r="prev">◀</button>' +
+          '<span style="font-size:13px;color:#ccc">' + hist.length + '/' + n + '</span>' +
+          '<button data-r="next">▶</button><button data-r="last">⏭</button>' +
+          '<button data-r="auto">' + (rvAuto ? '■' : '自動') + '</button><button data-r="undo">待った</button>' +
+          '<button data-r="tool">ツール' + (mbList(P).length ? ' ★' : '') + '</button></div>';
+        el.hidden = false;
+        layoutSoon();
+      }
+
+      function rvAfter() {
+        var Q = clonePos(startP),
+          l;
+        hKeys = [hashP(Q)];
+        hChk = [atk(Q, Q.k[Q.side], Q.side ^ 1) ? 1 : 0];
+        hist.forEach(function (h) {
+          make(Q, h.m);
+          hKeys.push(hashP(Q));
+          hChk.push(atk(Q, Q.k[Q.side], Q.side ^ 1) ? 1 : 0);
+        });
+        l = hist[hist.length - 1];
+        last = l ? { f: l.m & 127, t: (l.m >> 7) & 127 } : null;
+        over = 0;
+        endKif = '';
+        sel = null;
+        paused = 0;
+        tacQuiet = 1;
+        tacSeen = [{}, {}];
+        tacKey = '';
+        g('res').hidden = true;
+        lastInfo = l ? l.txt + (l.inf ? ' ' + l.inf : '') : '';
+        g('msg').textContent = '研究 ' + hist.length + '/' + (hist.length + fut.length) + '手目' + (l ? ' ' + l.txt : '');
+        gid++;
+        render();
+        rvPaint();
+        clearTimeout(rvT);
+        rvT = setTimeout(function () {
+          if (!rvBatch) next();
+        }, 250);
+      }
+
+      function rvGo(k) {
+        if (editing || mode !== 'study') return;
+        var tot = hist.length + fut.length,
+          h,
+          e;
+        k = Math.max(0, Math.min(tot, k));
+        while (hist.length > k) {
+          h = hist.pop();
+          undo(P, h.m, h.cap);
+          fut.push(h);
+        }
+        while (hist.length < k && fut.length) {
+          e = fut.pop();
+          make(P, e.m);
+          hist.push(e);
+        }
+        rvAfter();
+      }
+
+      function rvAutoTick() {
+        clearTimeout(rvAutoT);
+        if (!rvAuto) return;
+        if (!fut.length) {
+          rvAuto = 0;
+          rvPaint();
+          return;
+        }
+        rvGo(hist.length + 1);
+        rvAutoT = setTimeout(rvAutoTick, 1000);
+      }
+
+      function rvLoadMoves(moves, evs) {
+        if (!rv) toStudy();
+        P = newPos();
+        startSfen = '';
+        startP = clonePos(P);
+        hist = [];
+        fut = [];
+        rvEndEv = null;
+        evEnd = null;
+        gameT0 = Date.now();
+        try {
+          moves.forEach(function (m, i) {
+            var e = { m: m, c: P.side, txt: (P.side ? '△' : '▲') + mvT(m, 0, 1), kif: mvT(m, 1, 1), t: 0, inf: '', ev: evs && evs[i] != null ? evs[i] : null, bm: '' };
+            e.cap = make(P, m);
+            hist.push(e);
+          });
+        } catch (err) {
+          alert('棋譜を最後まで読み込めませんでした');
+        }
+        fut = hist.slice().reverse();
+        hist = [];
+        P = clonePos(startP);
+        rvMain = { sfen: '', moves: moves.slice(), evs: evs || [] };
+        rvAfter();
+      }
+
+      /* --- 一括解析・悪手・成績 --- */
+      function rvLoss() {
+        var rec = fullRec(),
+          a = evPts(),
+          cl = function (v) {
+            return Math.max(-3000, Math.min(3000, v));
+          };
+        return {
+          rec: rec,
+          a: a,
+          L: rec.map(function (h, i) {
+            if (a[i] == null || a[i + 1] == null) return null;
+            return h.c === 0 ? cl(a[i]) - cl(a[i + 1]) : cl(a[i + 1]) - cl(a[i]);
+          })
+        };
+      }
+
+      function rvBatchRun() {
+        if (rvBatch) {
+          rvBatch = 0;
+          rvMsg = '解析を中止しました';
+          rvSection();
+          next();
+          return;
+        }
+        var rec = fullRec(),
+          Q = clonePos(startP),
+          qs = [clonePos(Q)],
+          i = 0;
+        rec.forEach(function (h) {
+          make(Q, h.m);
+          qs.push(clonePos(Q));
+        });
+        rvBatch = 1;
+        rvSec = 'batch';
+        function step() {
+          if (!rvBatch) return;
+          if (i >= qs.length) {
+            rvBatch = 0;
+            rvMsg = '解析が終わりました';
+            rvPaint();
+            rvSec = 'bad';
+            rvTools();
+            next();
+            return;
+          }
+          rvMsg = '解析中 ' + (i + 1) + ' / ' + qs.length;
+          rvSection();
+          var q = qs[i];
+          anaOnce(q, 700, function (v) {
+            var e = v == null ? null : v * (q.side ? -1 : 1);
+            if (i < rec.length) rec[i].ev = e;
+            else rvEndEv = e;
+            i++;
+            if (i % 5 === 0) rvPaint();
+            setTimeout(step, 0);
+          });
+        }
+        rvTools('batch');
+        step();
+      }
+
+      /* --- 自分用定跡 --- */
+      function mbLoad() {
+        try {
+          return JSON.parse(localStorage.getItem('myBook') || '{}');
+        } catch (e) {
+          return {};
+        }
+      }
+
+      function mbSave(o) {
+        try {
+          localStorage.setItem('myBook', JSON.stringify(o));
+        } catch (e) {}
+      }
+
+      function mbKey(Q) {
+        return toSfen(Q).split(' ').slice(0, 3).join(' ');
+      }
+
+      function mbList(Q) {
+        return mbLoad()[mbKey(Q)] || [];
+      }
+
+      function mbAdd(Q, m, note) {
+        var o = mbLoad(),
+          k = mbKey(Q),
+          l = o[k] || [],
+          u = m2u(m),
+          j;
+        for (j = 0; j < l.length; j++) if (l[j].u === u) return 0;
+        l.push({ u: u, n: note || '' });
+        o[k] = l;
+        mbSave(o);
+        return 1;
+      }
+
+      function mbPlay() {
+        var el = g('myUse');
+        if (!el || !el.checked || over || editing) return 0;
+        var l = mbList(P);
+        if (!l.length) return 0;
+        var m = u2m(l[(Math.random() * l.length) | 0].u),
+          n0 = hist.length;
+        if (legal(P).indexOf(m) < 0) return 0;
+        bkNote = '自分用定跡';
+        setTimeout(function () {
+          if (!over && !editing && hist.length === n0) doMove(m);
+        }, 500);
+        return 1;
+      }
+
+      /* --- ツール画面 --- */
+      function rvTools(sec) {
+        if (!rv) toStudy();
+        g('menu').hidden = true;
+        if (sec) rvSec = sec;
+        var el = g('rvt');
+        el.innerHTML =
+          '<div><b>研究ツール</b> <button data-t="x">閉じる</button></div><div class="gr">' +
+          [
+            ['graph', '評価値グラフ'],
+            ['batch', rvBatch ? '解析を中止' : '一括解析'],
+            ['bad', '悪手一覧'],
+            ['stat', '成績'],
+            ['kif', '棋譜を保存(.kif)'],
+            ['load', '棋譜を読み込む'],
+            ['usi', '手順を貼り付け'],
+            ['past', '以前の対局'],
+            ['sfen', '局面をコピー'],
+            ['mb', '自分用定跡'],
+            ['main', '本譜に戻す']
+          ]
+            .map(function (b) {
+              return '<button data-t="' + b[0] + '">' + b[1] + '</button>';
+            })
+            .join('') +
+          '</div><div id="rvo"></div>';
+        el.hidden = false;
+        rvSection();
+      }
+
+      function rvSection() {
+        var o = g('rvo'),
+          h = '',
+          x,
+          i;
+        if (!o || g('rvt').hidden) return;
+        if (rvSec === 'batch') h = '<div>' + rvMsg + '</div>';
+        else if (rvSec === 'bad' || rvSec === 'stat') {
+          x = rvLoss();
+          var ok = x.L.filter(function (v) {
+            return v != null;
+          }).length;
+          if (!ok) h = '<div>評価値がありません。「一括解析」を押してください</div>';
+          else if (rvSec === 'bad') {
+            x.L.forEach(function (l, k) {
+              if (l == null || l < 70) return;
+              h += '<div class="it"><span>' + (k + 1) + '手目 ' + x.rec[k].txt + '  −' + Math.round(l) + 'cp  ' + (l >= 300 ? '大悪手' : l >= 150 ? '悪手' : '疑問手') + '</span><button data-t="jump" data-i="' + k + '">局面へ</button></div>';
+            });
+            if (!h) h = '<div>疑問手はありません</div>';
+          } else
+            [0, 1].forEach(function (c) {
+              var ls = [];
+              x.L.forEach(function (l, k) {
+                if (l != null && x.rec[k].c === c) ls.push(Math.max(0, l));
+              });
+              if (!ls.length) return;
+              var avg = ls.reduce(function (p, q) { return p + q; }, 0) / ls.length;
+              h += '<div>' + (c ? '△後手' : '▲先手') + ': 平均損失 ' + Math.round(avg) + 'cp / 疑問手 ' + ls.filter(function (l) { return l >= 70 && l < 150; }).length + ' / 悪手 ' + ls.filter(function (l) { return l >= 150 && l < 300; }).length + ' / 大悪手 ' + ls.filter(function (l) { return l >= 300; }).length + '</div>';
+            });
+        } else if (rvSec === 'past') {
+          var arr = [];
+          try {
+            arr = JSON.parse(localStorage.getItem('shogiGames') || '[]');
+          } catch (e) {}
+          arr.forEach(function (e, k) {
+            h += '<div class="it"><span>' + new Date(e.t).toLocaleString('ja-JP') + '  ' + e.n + '手 ' + (e.res || '') + '</span><button data-t="pastload" data-i="' + k + '">開く</button></div>';
+          });
+          if (!h) h = '<div>保存された対局はありません</div>';
+        } else if (rvSec === 'mb') {
+          var l = mbList(P);
+          h = '<div>この局面の自分用定跡</div>';
+          l.forEach(function (e, k) {
+            var tx = e.u;
+            try {
+              tx = (P.side ? '△' : '▲') + mvT(u2m(e.u), 0, 1);
+            } catch (er) {}
+            h += '<div class="it"><span>' + tx + (e.n ? '  ' + e.n : '') + '</span><button data-t="mbplay" data-i="' + k + '">指す</button><button data-t="mbnote" data-i="' + k + '">メモ</button><button data-t="mbdel" data-i="' + k + '">削除</button></div>';
+          });
+          if (!l.length) h += '<div style="color:#aaa">なし</div>';
+          h += '<div class="gr"><button data-t="mbadd">直前の手を登録</button><button data-t="mbbest">候補1位を登録</button><button data-t="mbexp">書き出し</button><button data-t="mbimp">読み込み</button></div>';
+        }
+        o.innerHTML = h;
+      }
+
+      function rvInit() {
+        var a = document.createElement('input'),
+          b = document.createElement('input');
+        a.type = b.type = 'file';
+        a.id = 'rvf';
+        b.id = 'mbf';
+        a.accept = '.kif,.kifu,.txt';
+        b.accept = '.json';
+        a.hidden = b.hidden = true;
+        document.body.appendChild(a);
+        document.body.appendChild(b);
+        a.onchange = async function () {
+          var fl = a.files[0];
+          if (!fl) return;
+          try {
+            var gm = kifParse(kifDecode(await fl.arrayBuffer()), 1);
+            if (gm) {
+              g('rvt').hidden = true;
+              rvLoadMoves(gm.moves);
+            } else alert('読み込めませんでした(平手の棋譜だけ対応しています)');
+          } catch (e) {
+            alert('読み込めませんでした');
+          }
+          a.value = '';
+        };
+        b.onchange = async function () {
+          var fl = b.files[0];
+          if (!fl) return;
+          try {
+            var inc = JSON.parse(await fl.text()),
+              o = mbLoad();
+            Object.keys(inc).forEach(function (k) {
+              var l = o[k] || [];
+              inc[k].forEach(function (e) {
+                if (!l.some(function (q) { return q.u === e.u; })) l.push(e);
+              });
+              o[k] = l;
+            });
+            mbSave(o);
+            rvSection();
+          } catch (e) {
+            alert('読み込めませんでした');
+          }
+          b.value = '';
+        };
+        g('menu').addEventListener('click', function (e) {
+          if (e.target.id === 'bRvT') rvTools();
+        });
+        g('rvb').onclick = function (e) {
+          var sv = e.target.closest('svg'),
+            bt = e.target.closest('button');
+          if (sv) {
+            var r = sv.getBoundingClientRect(),
+              vw = +sv.getAttribute('viewBox').split(' ')[2],
+              n = hist.length + fut.length;
+            rvGo(Math.round((((e.clientX - r.left) / (r.width || 1)) * vw - 30) / (vw - 40) * n));
+            return;
+          }
+          if (!bt) return;
+          var v = bt.dataset.r;
+          if (v === 'first') rvGo(0);
+          else if (v === 'prev') rvGo(hist.length - 1);
+          else if (v === 'next') rvGo(hist.length + 1);
+          else if (v === 'last') rvGo(hist.length + fut.length);
+          else if (v === 'auto') {
+            rvAuto = rvAuto ? 0 : 1;
+            rvAutoTick();
+            rvPaint();
+          } else if (v === 'undo') {
+            if (hist.length) {
+              rvGo(hist.length - 1);
+              fut = [];
+              rvPaint();
+            }
+          } else if (v === 'tool') rvTools();
+        };
+        g('rvt').onclick = function (e) {
+          var bt = e.target.closest('button');
+          if (!bt) return;
+          var v = bt.dataset.t,
+            i = +bt.dataset.i,
+            l;
+          if (v === 'x') g('rvt').hidden = true;
+          else if (v === 'graph') {
+            g('rvt').hidden = true;
+            evOpen();
+          } else if (v === 'batch') rvBatchRun();
+          else if (v === 'bad' || v === 'stat' || v === 'past' || v === 'mb') {
+            rvSec = v;
+            rvSection();
+          } else if (v === 'kif') exportKif();
+          else if (v === 'load') g('rvf').click();
+          else if (v === 'usi') {
+            var s = prompt('USI形式の手順(例: 7g7f 3c3d)');
+            if (s) {
+              try {
+                g('rvt').hidden = true;
+                rvLoadMoves(bkParseMoves(s).seq);
+              } catch (er) {
+                alert(er.message);
+              }
+            }
+          } else if (v === 'sfen') {
+            var sf = toSfen(P);
+            if (navigator.clipboard) navigator.clipboard.writeText(sf).catch(function () {});
+            rvMsg = sf;
+          } else if (v === 'main') {
+            if (rvMain && !rvMain.sfen) {
+              g('rvt').hidden = true;
+              rvLoadMoves(rvMain.moves, rvMain.evs);
+            } else alert('本譜がありません');
+          } else if (v === 'jump') {
+            g('rvt').hidden = true;
+            rvGo(i);
+          } else if (v === 'pastload') {
+            try {
+              var arr = JSON.parse(localStorage.getItem('shogiGames') || '[]');
+              g('rvt').hidden = true;
+              rvLoadMoves(arr[i].moves);
+            } catch (er) {}
+          } else if (v === 'mbplay') {
+            l = mbList(P)[i];
+            if (l && legal(P).indexOf(u2m(l.u)) >= 0) {
+              g('rvt').hidden = true;
+              doMove(u2m(l.u));
+            }
+          } else if (v === 'mbnote') {
+            var o = mbLoad(),
+              k = mbKey(P),
+              nt = prompt('メモ', (o[k][i] || {}).n || '');
+            if (nt != null) {
+              o[k][i].n = nt;
+              mbSave(o);
+              rvSection();
+            }
+          } else if (v === 'mbdel') {
+            var o2 = mbLoad(),
+              k2 = mbKey(P);
+            o2[k2].splice(i, 1);
+            if (!o2[k2].length) delete o2[k2];
+            mbSave(o2);
+            rvSection();
+            rvPaint();
+          } else if (v === 'mbadd') {
+            var h = hist[hist.length - 1];
+            if (h) {
+              var Qb = clonePos(P);
+              undo(Qb, h.m, h.cap);
+              mbAdd(Qb, h.m, '');
+              rvSection();
+            }
+          } else if (v === 'mbbest') {
+            if (curAn && curAn.list && curAn.list.length) {
+              mbAdd(P, curAn.list[0].m, '');
+              rvSection();
+              rvPaint();
+            }
+          } else if (v === 'mbexp') {
+            var a2 = document.createElement('a');
+            a2.href = URL.createObjectURL(new Blob([JSON.stringify(mbLoad())], { type: 'application/json' }));
+            a2.download = 'my_book.json';
+            a2.click();
+          } else if (v === 'mbimp') g('mbf').click();
+        };
+      }
+
       function toStudy() {
         if (editing) return;
+        saveGame();
         mode = 'study';
         g('mode').value = 'study';
+        aiAI = 0;
+        rv = 1;
+        fut = [];
+        rvAuto = 0;
         paused = 0;
         over = 0;
         endKif = '';
         clk.on = 0;
         sel = null;
+        gid++;
+        rvMain = { sfen: startSfen, moves: hist.map(function (h) { return h.m; }), evs: hist.map(function (h) { return h.ev; }) };
         g('res').hidden = true;
         g('msg').textContent = '研究 ' + hist.length + '手目';
         renderBtns();
+        render();
         next();
       }
 
@@ -6062,7 +6646,19 @@
         g('sg').hidden = false;
       }
 
+      function sgNorm() {
+        var V = sgV;
+        if (!V.top) V.top = 'play';
+        if (!V.card) V.card = V.mode === 'aivai' ? 'aa' : V.mode === 'study' ? 'hh' : V.side === '1' ? 'ah' : V.side === 'r' ? 'hr' : 'ha';
+        if (V.top === 'review') V.mode = 'study';
+        else {
+          V.mode = V.card === 'aa' ? 'aivai' : V.card === 'hh' ? 'study' : 'vs';
+          V.side = V.card === 'ah' ? '1' : V.card === 'hr' ? 'r' : '0';
+        }
+      }
+
       function sgPaint() {
+        sgNorm();
         var V = sgV,
           seg = function (key, items) {
             return (
@@ -6084,12 +6680,13 @@
           vs = V.mode === 'vs',
           av = V.mode === 'aivai',
           ai = V.mode !== 'study',
+          rvw = V.top === 'review',
           h = '<div class="box"><h3>' + (sgTitle || (sgSp ? 'この局面から開始' : '新しい対局')) + '</h3>';
-        h += '<div class="row"><b>モード</b>' + seg('mode', [['vs', 'VS AI'], ['aivai', 'AI vs AI'], ['study', '研究']]) + '</div>';
-        if (vs)
+        h += '<div class="row">' + seg('top', [['play', '対戦'], ['review', '研究']]) + '</div>';
+        if (!rvw)
           h += sgLock
             ? '<div class="row"><b>あなたの手番</b><div style="font-size:16px;color:#fc6">' + (V.side === '1' ? '後手' : '先手') + '</div></div>'
-            : '<div class="row"><b>あなたの手番</b>' + seg('side', [['0', '先手'], ['1', '後手'], ['r', 'ランダム']]) + '</div>';
+            : '<div class="row"><b>組み合わせ</b>' + seg('card', [['ha', '人間 vs AI'], ['ah', 'AI vs 人間'], ['hh', '人間 vs 人間'], ['aa', 'AI vs AI'], ['hr', 'ランダム']]) + '</div>';
         var tmRows = function (sx, title) {
           var r = '<div class="row"><b>' + title + '</b>' + seg('tm' + sx, [['n', '制限なし'], ['s', '切れ負け'], ['b', '秒読み'], ['f', 'フィッシャー']]) + '</div>';
           if (V['tm' + sx] !== 'n') r += '<div class="row"><b>持ち時間(分)</b>' + seg('base' + sx, [['1', '1'], ['3', '3'], ['5', '5'], ['10', '10'], ['c', '任意']]) + (V['base' + sx] === 'c' ? inp('base' + sx + 'C', '分') : '') + '</div>';
@@ -6098,7 +6695,7 @@
           return r;
         };
         if (vs) h += tmRows('', 'あなたの時間');
-        if (V.mode === 'study') h += tmRows('', '先手の時間') + tmRows('2', '後手の時間');
+        if (!rvw && V.mode === 'study') h += tmRows('', '先手の時間') + tmRows('2', '後手の時間');
         if (ai) {
           if (av) h += '<div class="row"><b>AIの強さ</b><div class="two"><div><small>AI1(先手)</small>' + sel('lv', 'lv') + '</div><div><small>AI2(後手)</small>' + sel('lv2', 'lv') + '</div></div></div>';
           else h += '<div class="row"><b>AIの強さ</b>' + sel('lv', 'lv') + '</div>';
@@ -6107,6 +6704,7 @@
           if (V.ai === '0')
             h += '<div class="row"><b>読む深さ</b><div class="two"><div><small>' + (av ? 'AI1(先手)' : 'AI') + '</small>' + inp('D', '手') + '</div><div><small>' + (av ? 'AI2(後手)' : 'あなたの局面の解析') + '</small>' + inp('DU', '手') + '</div></div></div>';
         } else h += '<div class="row"><b>解析の深さ</b>' + inp('D', '手') + '</div>';
+        if (rvw) h += '<div class="row"><button data-k="rvfile" style="width:100%;padding:9px">棋譜ファイルを読み込む</button></div><div class="row"><button data-k="rvpast" style="width:100%;padding:9px">以前の対局</button></div>';
         if (sgSp) h += '<div class="row"><button data-k="flat" style="width:100%;padding:9px">平手に戻す</button></div>';
         h += '<div class="go"><button data-k="cancel">キャンセル</button><button data-k="go" class="main">開始</button></div></div>';
         g('sg').innerHTML = h;
@@ -6124,8 +6722,9 @@
           });
       }
 
-      function sgGo() {
+      function sgGo(after) {
         sgRead();
+        sgNorm();
         SGK.forEach(function (k) {
           g(k).value = sgV[k];
         });
@@ -6140,7 +6739,10 @@
           kp = sgKeep;
         sgSp = null;
         sgKeep = 0;
+        rvNext = sgV.top === 'review' ? 1 : 0;
         newGame(sp, kp);
+        if (after === 'file') g('rvf').click();
+        else if (after === 'past') rvTools('past');
       }
 
       g('sg').onclick = function (e) {
@@ -6170,6 +6772,11 @@
           sgTitle = '';
           sgPaint();
         } else if (k === 'go') sgGo();
+        else if (k === 'rvfile' || k === 'rvpast') {
+          sgRead();
+          sgV.top = 'review';
+          sgGo(k === 'rvfile' ? 'file' : 'past');
+        }
         else if (k && b.dataset.v !== undefined) {
           sgRead();
           sgV[k] = b.dataset.v;
@@ -8287,10 +8894,10 @@
 
       /* 0手目〜最終局面の、先手から見た評価値(ないところは null) */
       function evPts() {
-        var a = hist.map(function (h) {
+        var a = fullRec().map(function (h) {
           return h.ev == null ? null : h.ev;
         });
-        a.push(over ? evEnd : curAn && curAn.ev != null ? curAn.ev * (P.side ? -1 : 1) : null);
+        a.push(rv && rvEndEv != null ? rvEndEv : fut.length ? null : over ? evEnd : curAn && curAn.ev != null ? curAn.ev * (P.side ? -1 : 1) : null);
         return a;
       }
 
@@ -8374,7 +8981,8 @@
           ln.setAttribute('stroke', '#4f4');
           ln.setAttribute('stroke-width', 2);
           sv.appendChild(ln);
-          var hh = i ? hist[i - 1] : null,
+          if (rv) rvGo(i);
+          var hh = i ? fullRec()[i - 1] : null,
             t = i + '手目' + (hh ? ' ' + hh.txt : '(開始局面)') + '\n指した後の評価値 ' + (a[i] == null ? 'なし' : fmtS(Math.round(a[i])) + '(先手から見て)');
           if (hh && hh.inf) t += '\n' + hh.inf;
           if (hh && hh.bm) t += '\nこの局面の最善手 ' + hh.bm;
@@ -8822,6 +9430,7 @@
           yoKick();
         } else YO.send('stop');
       }, 1000);
+      rvInit();
       layout();
       newGame();
       bootDlg = 1;
