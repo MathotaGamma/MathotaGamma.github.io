@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v60
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v61
       ============================================================
 
       【概要】
@@ -4323,18 +4323,19 @@
           rowHtml('fi', '加算(秒)') +
           '<input type="number" id="D" value="14"><input type="number" id="DU" value="14"></div>';
         h +=
-          '<div class="grp"><h4>① AIの強さ・時間(対局中も変更できます)</h4>' +
+          '<div class="grp"><h4>① AIの強さ・時間</h4>' +
           '<div class="row" id="r_lv"><label>強さ</label><span><select id="lv"><option value="1">1 (最弱)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option><option value="11" selected>無制限</option></select></span></div>' +
           '<div class="row" id="r_lv2"><label>AI2(後手)の強さ</label><span><select id="lv2"><option value="1">1 (最弱)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option><option value="9">9</option><option value="10">10</option><option value="11" selected>無制限</option></select></span></div>' +
-          '<div class="row" id="r_rnd"><label>手のばらつき(無制限のとき)</label><span><select id="rnd"><option value="0">なし(常に最善手)</option><option value="30">小(30cp)</option><option value="60" selected>中(60cp)</option><option value="120">大(120cp)</option><option value="250">特大(250cp)</option></select></span></div>' +
+          '<div class="row" id="r_rnd"><label>手のばらつき</label><span><select id="rnd"><option value="0">なし(常に最善手)</option><option value="30">小(30cp)</option><option value="60" selected>中(60cp)</option><option value="120">大(120cp)</option><option value="250">特大(250cp)</option></select></span></div>' +
           rowHtml('ai', 'AIの考える時間') +
-          '<label class="chk"><input type="checkbox" id="eco" checked> 早指し(最善手が変わらなければ早めに指す)</label>' +
+          '<label class="chk"><input type="checkbox" id="eco" checked> 早指し</label>' +
           '</div>';
         h +=
           '<div class="grp"><h4>② 表示・操作</h4>' +
           '<label class="chk"><input type="checkbox" id="showU" checked> 自分の手番で候補手を表示</label>' +
           '<label class="chk"><input type="checkbox" id="showA" checked> AIの手番で候補手を表示</label>' +
-          '<label class="chk"><input type="checkbox" id="sndOn" checked> 効果音(動かす・取る・打つ・王手・囲い)</label>' +
+          '<label class="chk"><input type="checkbox" id="sndOn" checked> 効果音</label>' +
+          '<label class="chk"><input type="checkbox" id="spkOn" checked> 読み上げ</label>' +
           '<button id="bFlip">視点を反転</button>' +
           '</div>';
         h +=
@@ -4816,7 +4817,7 @@
           var ka = mateK(a.s),
             kb = mateK(b.s);
           if (ka !== kb) return kb - ka;
-          if (ka === 1) return (b.d === depth) - (a.d === depth) || b.s - a.s || a.k - b.k;
+          if (ka === 1) return (b.d >= depth - 1) - (a.d >= depth - 1) || b.s - a.s || a.k - b.k;
           return b.s - a.s || a.k - b.k;
         };
       }
@@ -5468,6 +5469,7 @@
             continue;
           }
           rem = d.left - (Date.now() - clk.t0);
+          sayTime(d, rem);
           if (rem > 0) {
             out.push(lab + fmtT(rem));
             continue;
@@ -5482,6 +5484,46 @@
         }
         g('clk').textContent = mode === 'study' ? out.join(' ') : '';
       }, 200);
+
+      /* 持ち時間の読み上げ(残り5分・3分・1分・30秒・10秒、秒読みの30・20・10秒と最後の5秒) */
+      var spoke = {};
+
+      function speak(tx) {
+        var el = g('spkOn');
+        if (el && !el.checked) return;
+        if (!('speechSynthesis' in window)) return;
+        try {
+          var u = new SpeechSynthesisUtterance(tx);
+          u.lang = 'ja-JP';
+          u.rate = 1.15;
+          speechSynthesis.cancel();
+          speechSynthesis.speak(u);
+        } catch (e) {}
+      }
+
+      function sayTime(d, rem) {
+        var sec, tx = '', key;
+        if (rem > 0) {
+          sec = Math.ceil(rem / 1000);
+          key = 'm' + sec;
+          if (sec === 300) tx = '残り5分';
+          else if (sec === 180) tx = '残り3分';
+          else if (sec === 60) tx = '残り1分';
+          else if (sec === 30) tx = '残り30秒';
+          else if (sec === 10) tx = '残り10秒';
+          else if (!d.by && sec <= 5) tx = String(sec);
+        } else if (d.by) {
+          sec = Math.ceil((d.by + rem) / 1000);
+          key = 'b' + sec;
+          if (sec === 30 || sec === 20 || sec === 10) tx = sec + '秒';
+          else if (sec >= 1 && sec <= 5) tx = String(sec);
+        }
+        if (!tx) return;
+        key += ':' + hist.length;
+        if (spoke[key]) return;
+        spoke[key] = 1;
+        speak(tx);
+      }
 
       /* 名前の右に、持ち時間(残り)とAIの思考時間(経過と残り)を表示する */
       function ttUpdate() {
@@ -6060,12 +6102,12 @@
         if (ai) {
           if (av) h += '<div class="row"><b>AIの強さ</b><div class="two"><div><small>AI1(先手)</small>' + sel('lv', 'lv') + '</div><div><small>AI2(後手)</small>' + sel('lv2', 'lv') + '</div></div></div>';
           else h += '<div class="row"><b>AIの強さ</b>' + sel('lv', 'lv') + '</div>';
-          if (V.lv === '11' || (av && V.lv2 === '11')) h += '<div class="row"><b>手のばらつき(無制限のときだけ)</b>' + sel('rnd', 'rnd') + '</div>';
+          if (V.lv === '11' || (av && V.lv2 === '11')) h += '<div class="row"><b>手のばらつき</b>' + sel('rnd', 'rnd') + '</div>';
           h += '<div class="row"><b>AIが手を決める方法</b>' + seg('ai', [['5', '5秒'], ['10', '10秒'], ['20', '20秒'], ['c', '任意'], ['0', '深さで決める']]) + (V.ai === 'c' ? inp('aiC', '秒/手') : '') + '</div>';
           if (V.ai === '0')
             h += '<div class="row"><b>読む深さ</b><div class="two"><div><small>' + (av ? 'AI1(先手)' : 'AI') + '</small>' + inp('D', '手') + '</div><div><small>' + (av ? 'AI2(後手)' : 'あなたの局面の解析') + '</small>' + inp('DU', '手') + '</div></div></div>';
         } else h += '<div class="row"><b>解析の深さ</b>' + inp('D', '手') + '</div>';
-        if (sgSp) h += '<div class="row"><button data-k="flat" style="width:100%;padding:9px">この局面をやめて、初期局面(平手)にする</button></div>';
+        if (sgSp) h += '<div class="row"><button data-k="flat" style="width:100%;padding:9px">平手に戻す</button></div>';
         h += '<div class="go"><button data-k="cancel">キャンセル</button><button data-k="go" class="main">開始</button></div></div>';
         g('sg').innerHTML = h;
         ['lv', 'lv2', 'rnd'].forEach(function (k) {
@@ -8623,8 +8665,8 @@
         sgSp = null;
         g('sg').innerHTML =
           '<div class="box"><h3>終盤練習の棋譜の条件</h3>' +
-                    '<div class="row"><b>最低レート(両者のうち低い方)</b><input type="number" id="egRate" value="' + EGV.egRate + '"></div>' +
-          '<div class="row"><b>局面の評価値(手番側から見て)</b><div class="two"><div><small>最小 cp</small><input type="number" id="egLo" value="' + EGV.egLo + '"></div><div><small>最大 cp</small><input type="number" id="egHi" value="' + EGV.egHi + '"></div></div></div>' +
+                    '<div class="row"><b>最低レート</b><input type="number" id="egRate" value="' + EGV.egRate + '"></div>' +
+          '<div class="row"><b>局面の評価値</b><div class="two"><div><small>最小 cp</small><input type="number" id="egLo" value="' + EGV.egLo + '"></div><div><small>最大 cp</small><input type="number" id="egHi" value="' + EGV.egHi + '"></div></div></div>' +
           '<div class="go"><button data-k="cancel">キャンセル</button><button data-k="egGo" class="main">解析開始</button></div></div>';
         g('sg').hidden = false;
       }
@@ -8683,7 +8725,7 @@
             resume();
             return;
           }
-          egBig('終盤の局面を解析中', k + ' / 20 局面目(評価値 ' + EL + '〜' + EH + 'cp を探しています)', k / 20);
+          egBig('終盤の局面を解析中', k + ' / 20 局面目  評価値 ' + EL + '〜' + EH + 'cp', k / 20);
           var sc = await new Promise(function (res) {
             anaOnce(Q, 800, res);
           });
@@ -8703,7 +8745,7 @@
         egBusy = 0;
         var win = best.s > 0 ? best.Q.side : best.Q.side ^ 1;
         g('msg').textContent = '';
-        openStart(best.Q, { mode: 'vs', side: String(win) }, '終盤から開始(あなたは' + (win ? '後手' : '先手') + '・勝勢 ' + best.a + 'cp)', 1);
+        openStart(best.Q, { mode: 'vs', side: String(win) }, '終盤から開始(あなたは' + (win ? '後手' : '先手') + '・' + best.a + 'cp)', 1);
       }
 
       /* --- 初期化 --- */
