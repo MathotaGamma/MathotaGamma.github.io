@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v57
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v58
       ============================================================
 
       【概要】
@@ -183,6 +183,22 @@
       }
       #btns {
         order: 8;
+      }
+      #tmr {
+        order: 1;
+        width: var(--pw);
+        flex: none;
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        height: 20px;
+        font-size: 13px;
+        color: #fc6;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      #tmr[hidden] {
+        display: none;
       }
       #top {
         width: var(--pw);
@@ -959,6 +975,7 @@
       </div>
       <div id="R">
         <div id="top"><span id="clk"></span><span id="nnB"></span><span id="msg"></span></div>
+          <div id="tmr" hidden></div>
         <div id="ev"><i id="evB"></i><span id="evT">形勢</span></div>
         <div id="tac"></div>
         <div id="info">
@@ -4063,7 +4080,7 @@
         var pw = Math.min(inW, 560);
         app.style.setProperty('--pw', pw + 'px');
         var bh = g('btns').offsetHeight + (g('tac').hidden ? 0 : g('tac').offsetHeight + 4);
-        var fixedH = 22 + 16 + bh + (edOn ? 64 : 48) + 12 + 4;
+        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, g('ed').offsetHeight + 8) : 48) + 12 + 4;
         var cP = Math.min((inW - 4) / 9, (inH - fixedH) / 10.7);
         var cL = Math.min((inW - 240) / 9, (inH - 8) / 10.7);
         var land = cL > cP * 1.08;
@@ -4830,7 +4847,7 @@
       /* --- 対局進行 --- */
       var nnSp = null;
 
-      function newGame(sp) {
+      function newGame(sp, keep) {
         nnSp = nnWait ? sp || null : null;
         g('res').hidden = true;
         tacQuiet = 1;
@@ -4864,7 +4881,7 @@
         g('info').hidden = false;
         var hs = g('side').value;
         human = aiAI ? 2 : hs === 'r' ? (Math.random() < 0.5 ? 0 : 1) : +hs;
-        if (mode !== 'study') flip = human === 1 ? 1 : 0;
+        if (mode !== 'study' && !keep) flip = human === 1 ? 1 : 0;
         var sv = function (k) {
             return SG2[k] === 'c' ? +SG2[k + 'C'] : +SG2[k];
           },
@@ -5369,8 +5386,43 @@
           }
           out.push((mode === 'study' ? lab : '') + '秒読み ' + Math.ceil(b / 1000));
         }
-        g('clk').textContent = out.join(' ');
+        g('clk').textContent = mode === 'study' ? out.join(' ') : '';
       }, 200);
+
+      /* AIの思考時間(経過と残り)と、あなたの残り時間 */
+      setInterval(function () {
+        var el = g('tmr'),
+          now = Date.now(),
+          aiTurn,
+          ms,
+          sp,
+          left,
+          right = '',
+          d,
+          rem;
+        if (over || editing || paused || nnWait || mode !== 'vs' || document.hidden) {
+          if (!el.hidden) el.hidden = true;
+          return;
+        }
+        aiTurn = aiAI || P.side !== human;
+        ms = num('ai') * 1000;
+        sp = now - turnT0;
+        if (aiTurn) {
+          left = (aiAI ? (P.side ? 'AI2' : 'AI1') : 'AI') + ' 思考 ' + (sp / 1000).toFixed(1) + '秒';
+          left += ms ? ' / ' + ms / 1000 + '秒(残り ' + Math.max(0, (ms - sp) / 1000).toFixed(1) + '秒)' : '(深さで決める)';
+        } else left = 'AI 待機中';
+        if (!aiAI) {
+          d = clk.d[human];
+          if (!d.on) right = 'あなた 制限なし' + (aiTurn ? '' : ' (考慮 ' + Math.floor(sp / 1000) + '秒)');
+          else {
+            rem = aiTurn ? d.left : d.left - (now - clk.t0);
+            if (rem > 0) right = 'あなた 残り ' + fmtT(rem);
+            else right = 'あなた 秒読み ' + Math.max(0, Math.ceil((d.by + rem) / 1000));
+          }
+        }
+        el.hidden = false;
+        el.innerHTML = '<span>' + left + '</span><span>' + right + '</span>';
+      }, 250);
 
       /* 駒+マスの指定(P7f / P76 / 歩76 / 成香1d / +B22)の解釈。定跡の囲い検索で使う */
       var PTYPE = { p: 1, l: 2, n: 3, s: 4, g: 5, b: 6, r: 7, k: 8 };
@@ -5832,14 +5884,15 @@
           return;
         }
         try {
-          openStart(P);
+          openStart(P, null, '', 0, 1);
         } catch (err) {
           g('msg').textContent = '完了できません: ' + err.message;
         }
       }
 
       /* ===== 対局開始画面(新規・編集の完了で共通) ===== */
-      var sgEg = 0,
+      var sgKeep = 0,
+        sgEg = 0,
         sgLock = 0,
         sgSp = null,
         sgV = { mode: 'vs', side: '0', lv: '11', ai: '5' };
@@ -5850,7 +5903,8 @@
         SGC = ['base', 'by', 'fi', 'ai'],
         bootDlg = 0;
 
-      function openStart(sp, pre, title, lock) {
+      function openStart(sp, pre, title, lock, keep) {
+        sgKeep = keep ? 1 : 0;
         sgSp = sp || null;
         sgLock = lock ? 1 : 0;
         sgTitle = title || '';
@@ -5944,9 +5998,11 @@
         bootDlg = 0;
         menuVis();
         g('sg').hidden = true;
-        var sp = sgSp;
+        var sp = sgSp,
+          kp = sgKeep;
         sgSp = null;
-        newGame(sp);
+        sgKeep = 0;
+        newGame(sp, kp);
       }
 
       g('sg').onclick = function (e) {
@@ -5972,6 +6028,7 @@
           sgRead();
           sgSp = null;
           sgLock = 0;
+          sgKeep = 0;
           sgTitle = '';
           sgPaint();
         } else if (k === 'go') sgGo();
