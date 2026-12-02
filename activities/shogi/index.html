@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v65
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v66
       ============================================================
 
       【概要】
@@ -210,13 +210,13 @@
         padding: 5px 10px;
       }
       #rvt {
-        position: fixed;
-        inset: 0;
-        background: #1d1d1df5;
+        order: 6;
+        width: var(--pw);
+        flex: 1;
+        min-height: 0;
         overflow-y: auto;
-        padding: 10px;
+        padding: 4px 2px;
         box-sizing: border-box;
-        z-index: 6;
       }
       #rvt[hidden] {
         display: none;
@@ -833,7 +833,10 @@
         display: none;
       }
       #sg .box {
-        width: min(92vw, 380px);
+        width: min(94vw, 520px);
+        height: min(90vh, 760px);
+        box-sizing: border-box;
+        overflow-y: auto;
         padding: 14px 16px 16px;
         background: #223;
         border: 1px solid #567;
@@ -972,6 +975,16 @@
         padding: 10px 28px;
         font-size: 17px;
       }
+      #sg .go {
+        position: sticky;
+        bottom: -16px;
+        background: #223;
+        padding: 8px 0 4px;
+      }
+      #rvb .chip {
+        font-size: 13px;
+        padding: 3px 8px;
+      }
       #sg .two small {
         font-size: 11px;
         color: #aaa;
@@ -1042,11 +1055,13 @@
         <div id="tac"></div>
         <div id="info">
           <div class="bar" id="bar"><i></i></div>
+          <div id="passI" style="font-size:12px;color:#9cf"></div>
           <div id="infoRow">
             <div id="cand"></div>
             <div id="bkc" hidden></div>
           </div>
         </div>
+        <div id="rvt" hidden></div>
         <div id="ed" hidden></div>
         <div id="rvb" hidden></div>
         <div id="btns"></div>
@@ -1056,7 +1071,6 @@
     <div id="tacT" hidden></div>
     <div id="menu" hidden></div>
     <div id="bk" hidden></div>
-    <div id="rvt" hidden></div>
     <div id="evg" hidden></div>
     <div id="ask" hidden>
       <button id="aY">成</button>
@@ -3613,12 +3627,16 @@ class DriveAPIManager {
       let resolved = false,
         closedDetectedAt = null;
       const GRACE_MS = 500;
+      /* このページは cross-origin isolated(COOP)のため、popup.closed が実際と違う値になる。その場合は closed を見ず、時間切れかキャンセルまで待つ */
+      const iso = typeof self !== 'undefined' && self.crossOriginIsolated;
       const finish = (result) => {
         if (resolved) return;
         resolved = true;
         clearInterval(pollTimer);
         clearTimeout(blockCheckTimer);
+        clearTimeout(timeoutTimer);
         this._authPromise = null;
+        this._finishAuth = null;
         resolve(result);
       };
       const pollTimer = setInterval(() => {
@@ -3645,7 +3663,7 @@ class DriveAPIManager {
           }
           return;
         }
-        const isClosed = popup.closed === true || popup.closed === undefined;
+        const isClosed = !iso && (popup.closed === true || popup.closed === undefined);
         if (isClosed) {
           if (closedDetectedAt === null) {
             closedDetectedAt = Date.now();
@@ -3655,10 +3673,16 @@ class DriveAPIManager {
         } else closedDetectedAt = null;
       }, 200);
       const blockCheckTimer = setTimeout(() => {
-        if (!resolved && (popup.closed === true || popup.closed === undefined)) finish({ ok: false, error: 'popup_blocked' });
+        if (!resolved && !iso && (popup.closed === true || popup.closed === undefined)) finish({ ok: false, error: 'popup_blocked' });
       }, 300);
+      const timeoutTimer = setTimeout(() => finish({ ok: false, error: 'timeout' }), 180000);
+      this._finishAuth = finish;
     });
     return this._authPromise;
+  }
+
+  cancelAuth() {
+    if (this._finishAuth) this._finishAuth({ ok: false, error: 'canceled' });
   }
 
   signOut() {
@@ -4708,6 +4732,7 @@ class DriveAPIManager {
           '<label class="chk"><input type="checkbox" id="showA" checked> AIの手番で候補手を表示</label>' +
           '<label class="chk"><input type="checkbox" id="sndOn" checked> 効果音</label>' +
           '<label class="chk"><input type="checkbox" id="myUse"> AIが自分用定跡を使う</label>' +
+          '<label class="chk"><input type="checkbox" id="passOn"> 手抜き評価(受けの必要度)</label>' +
           '<label class="chk"><input type="checkbox" id="spkOn" checked> 読み上げ</label>' +
           '<button id="bFlip">視点を反転</button>' +
           '</div>';
@@ -5494,6 +5519,7 @@ class DriveAPIManager {
 
       function next() {
         if (rvBatch) return;
+        if (g('passI')) g('passI').textContent = '';
         render();
         if (nnWait) {
           g('msg').textContent = 'NN読込中…';
@@ -5607,6 +5633,7 @@ class DriveAPIManager {
 
       function doMove(m) {
         g('ask').hidden = true;
+        if (rv && mbReg) mbAdd(P, m, '');
         var inf = rankInfo(m),
           an = curAn,
           Qb = clonePos(P),
@@ -6059,24 +6086,81 @@ class DriveAPIManager {
 
       /* ===== 研究: 棋譜の移動・グラフ・一括解析・悪手・以前の対局・自分用定跡 ===== */
       var rvAutoT = 0,
-        rvMsg = '';
+        rvMsg = '',
+        rvOpt = { m: 'd', d: 12, t: 1 },
+        rvBatchId = 0,
+        rvBatchTxt = '',
+        rvLog = [],
+        mbReg = 0,
+        gdWait = 0;
+
+      function rvLogAdd(tx) {
+        var d = new Date(),
+          z = function (n) {
+            return ('0' + n).slice(-2);
+          };
+        rvLog.push(z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()) + ' ' + tx);
+        if (rvLog.length > 8) rvLog.shift();
+      }
+
+      function rvStatus() {
+        var a = g('rvs'),
+          b = g('rvst');
+        if (a) a.textContent = rvBatch ? rvBatchTxt : '';
+        if (b) b.textContent = rvBatch ? rvBatchTxt : '';
+      }
+
+      function rvClose() {
+        g('rvt').hidden = true;
+        if (!editing) g('info').hidden = false;
+        layoutSoon();
+      }
+
+      /* 研究を始めたら、深さ5で仮の解析を自動で始める(解析済みの局面は飛ばす) */
+      function rvAutoStart() {
+        setTimeout(function () {
+          if (rv && !rvBatch && !editing && !nnWait && fullRec().some(function (h) { return h.ev == null; })) rvBatchRun({ depth: 5, auto: 1, onlyMissing: 1 });
+        }, 800);
+      }
+
+      function pastList() {
+        var arr = [],
+          seen = {},
+          out = [];
+        try {
+          arr = JSON.parse(localStorage.getItem('shogiGames') || '[]');
+        } catch (e) {}
+        arr.forEach(function (e) {
+          var sg = e.moves.join(',');
+          if (seen[sg]) return;
+          seen[sg] = 1;
+          out.push(e);
+        });
+        return out;
+      }
 
       function saveGame() {
         if (startSfen || !hist.length) return;
         try {
-          var arr = JSON.parse(localStorage.getItem('shogiGames') || '[]'),
-            rec = fullRec(),
-            e = { id: gameT0, t: Date.now(), n: rec.length, res: over ? endTxt : '', moves: rec.map(function (h) { return h.m; }) },
-            k;
-          for (k = 0; k < arr.length; k++)
-            if (arr[k].id === e.id) {
-              arr.splice(k, 1);
-              break;
-            }
+          var rec = fullRec(),
+            mv = rec.map(function (h) { return h.m; }),
+            sg = mv.join(','),
+            e = { id: gameT0, t: Date.now(), n: rec.length, res: over ? endTxt : '', moves: mv },
+            arr = pastList().filter(function (q) {
+              return q.id !== e.id && q.moves.join(',') !== sg;
+            });
           arr.unshift(e);
           arr.length = Math.min(arr.length, 30);
           localStorage.setItem('shogiGames', JSON.stringify(arr));
         } catch (err) {}
+      }
+
+      function pastHtml(attr) {
+        var h = '';
+        pastList().forEach(function (e, k) {
+          h += '<div class="it"><span>' + new Date(e.t).toLocaleString('ja-JP') + '  ' + e.n + '手 ' + (e.res || '') + '</span><button ' + attr + '="' + k + '">開く</button></div>';
+        });
+        return h || '<div style="color:#aaa">保存された対局はありません</div>';
       }
 
       function rvPaint() {
@@ -6090,14 +6174,23 @@ class DriveAPIManager {
         }
         var w = Math.min(window.innerWidth - 8, 560),
           n = hist.length + fut.length,
-          x = 30 + (n ? (hist.length / n) * (w - 40) : 0),
-          svg = evSvg(w, 70).replace('</svg>', '<line x1="' + x + '" x2="' + x + '" y1="10" y2="52" stroke="#4f4" stroke-width="2"/></svg>');
+          l = mbList(P),
+          chips = '';
+        l.forEach(function (e, k) {
+          var tx = e.u;
+          try {
+            tx = (P.side ? '△' : '▲') + mvT(u2m(e.u), 0, 1);
+          } catch (er) {}
+          chips += '<button class="chip" data-r="mbp" data-i="' + k + '">★' + tx + (e.n ? ' ' + e.n : '') + '</button><button class="chip" data-r="mbd" data-i="' + k + '">×</button>';
+        });
         el.innerHTML =
-          '<div>' + svg + '</div><div class="rr"><button data-r="first">⏮</button><button data-r="prev">◀</button>' +
+          '<div>' + evSvg(w, 70) + '</div><div class="rr"><button data-r="first">⏮</button><button data-r="prev">◀</button>' +
           '<span style="font-size:13px;color:#ccc">' + hist.length + '/' + n + '</span>' +
           '<button data-r="next">▶</button><button data-r="last">⏭</button>' +
           '<button data-r="auto">' + (rvAuto ? '■' : '自動') + '</button><button data-r="undo">待った</button>' +
-          '<button data-r="tool">ツール' + (mbList(P).length ? ' ★' : '') + '</button></div>';
+          '<button data-r="mbr"' + (mbReg ? ' style="background:#4a8;color:#fff"' : '') + '>定跡登録' + (mbReg ? 'ON' : 'OFF') + '</button>' +
+          '<button data-r="tool">ツール</button><span id="rvst" style="font-size:12px;color:#fc6">' + (rvBatch ? rvBatchTxt : '') + '</span></div>' +
+          (chips ? '<div class="rr">' + chips + '</div>' : '');
         el.hidden = false;
         layoutSoon();
       }
@@ -6188,6 +6281,7 @@ class DriveAPIManager {
         P = clonePos(startP);
         rvMain = { sfen: '', moves: moves.slice(), evs: evs || [] };
         rvAfter();
+        rvAutoStart();
       }
 
       /* --- 一括解析・悪手・成績 --- */
@@ -6207,48 +6301,86 @@ class DriveAPIManager {
         };
       }
 
-      function rvBatchRun() {
-        if (rvBatch) {
-          rvBatch = 0;
-          rvMsg = '解析を中止しました';
-          rvSection();
-          next();
-          return;
-        }
+      function rvBatchStop(why, noNext) {
+        if (!rvBatch) return;
+        rvBatch = 0;
+        rvBatchId++;
+        try {
+          YO.pending = false;
+          if (YO.running) YO.send('stop');
+          if (W && busy) {
+            W.postMessage({ cmd: 'stop' });
+            busy = 0;
+          }
+        } catch (e) {}
+        anaCb = null;
+        rvBatchTxt = '';
+        rvLogAdd(why || '解析を中止しました');
+        rvStatus();
+        rvSection();
+        rvPaint();
+        if (!noNext) next();
+      }
+
+      /* o: { depth | time(秒), onlyMissing, auto } */
+      function rvBatchRun(o) {
+        o = o || {};
+        if (rvBatch) rvBatchStop('前の解析を中止しました', 1);
         var rec = fullRec(),
           Q = clonePos(startP),
           qs = [clonePos(Q)],
-          i = 0;
+          idx = [],
+          id = ++rvBatchId,
+          k = 0,
+          dep = o.depth || 0,
+          ms = (o.time || 0) * 1000;
         rec.forEach(function (h) {
           make(Q, h.m);
           qs.push(clonePos(Q));
         });
+        qs.forEach(function (q, i) {
+          var ev = i < rec.length ? rec[i].ev : rvEndEv;
+          if (!o.onlyMissing || ev == null) idx.push(i);
+        });
+        if (!idx.length) {
+          rvLogAdd('解析済みです');
+          rvSection();
+          return;
+        }
         rvBatch = 1;
-        rvSec = 'batch';
+        rvLogAdd((o.auto ? '仮解析 ' : '解析開始 ') + (dep ? '深さ' + dep : o.time + '秒/局面') + ' ' + idx.length + '局面');
         function step() {
-          if (!rvBatch) return;
-          if (i >= qs.length) {
+          if (id !== rvBatchId) return;
+          if (k >= idx.length) {
             rvBatch = 0;
-            rvMsg = '解析が終わりました';
+            rvBatchTxt = '';
+            rvLogAdd('解析完了');
+            rvStatus();
             rvPaint();
-            rvSec = 'bad';
-            rvTools();
+            rvSection();
             next();
             return;
           }
-          rvMsg = '解析中 ' + (i + 1) + ' / ' + qs.length;
-          rvSection();
-          var q = qs[i];
-          anaOnce(q, 700, function (v) {
-            var e = v == null ? null : v * (q.side ? -1 : 1);
-            if (i < rec.length) rec[i].ev = e;
-            else rvEndEv = e;
-            i++;
-            if (i % 5 === 0) rvPaint();
-            setTimeout(step, 0);
-          });
+          rvBatchTxt = '解析中 ' + (k + 1) + '/' + idx.length;
+          rvStatus();
+          var i = idx[k],
+            q = qs[i];
+          anaOnce(
+            q,
+            ms || 700,
+            function (v) {
+              if (id !== rvBatchId) return;
+              var e = v == null ? null : v * (q.side ? -1 : 1);
+              if (i < rec.length) rec[i].ev = e;
+              else rvEndEv = e;
+              k++;
+              if (k % 4 === 0) rvPaint();
+              setTimeout(step, 0);
+            },
+            dep
+          );
         }
-        rvTools('batch');
+        rvSection();
         step();
       }
 
@@ -6344,9 +6476,12 @@ class DriveAPIManager {
             return;
           }
           if (!m.checker().ok) {
+            gdWait = 1;
+            gdSay('開いたウィンドウでGoogleの認証を完了してください');
             var r = await m.auth(false);
+            gdWait = 0;
             if (!r.ok) {
-              gdSay('ログインできませんでした: ' + r.error);
+              gdSay(r.error === 'canceled' ? '認証をやめました' : r.error === 'timeout' ? '時間切れになりました' : 'ログインできませんでした: ' + r.error);
               return;
             }
           }
@@ -6399,7 +6534,7 @@ class DriveAPIManager {
             tx = await m.getFile({ fileId: gdFiles[i].id });
             var gm = kifParse(tx, 1);
             if (gm) {
-              g('rvt').hidden = true;
+              rvClose();
               rvLoadMoves(gm.moves);
             } else gdSay('読み込めませんでした(平手の棋譜だけ対応しています)');
           }
@@ -6415,16 +6550,15 @@ class DriveAPIManager {
         if (sec) rvSec = sec;
         var el = g('rvt');
         el.innerHTML =
-          '<div><b>研究ツール</b> <button data-t="x">閉じる</button></div><div class="gr">' +
+          '<div><b>研究ツール</b> <button data-t="x">閉じる</button> <span id="rvs" style="font-size:12px;color:#fc6"></span></div><div class="gr">' +
           [
             ['graph', '評価値グラフ'],
-            ['batch', rvBatch ? '解析を中止' : '一括解析'],
+            ['batch', '一括解析'],
             ['bad', '悪手一覧'],
             ['stat', '成績'],
             ['kif', '棋譜を保存(.kif)'],
             ['load', '棋譜を読み込む'],
             ['usi', '手順を貼り付け'],
-            ['past', '以前の対局'],
             ['sfen', '局面をコピー'],
             ['mb', '自分用定跡'],
             ['gd', 'Googleドライブ'],
@@ -6434,8 +6568,10 @@ class DriveAPIManager {
               return '<button data-t="' + b[0] + '">' + b[1] + '</button>';
             })
             .join('') +
-          '</div><div id="rvo"></div>';
+          '</div><div id="rvl" style="font-size:12px;color:#aaa"></div><div id="rvo"></div><div style="margin-top:8px"><b>以前の対局</b></div><div id="rvp"></div>';
+        g('info').hidden = true;
         el.hidden = false;
+        layoutSoon();
         rvSection();
       }
 
@@ -6445,8 +6581,20 @@ class DriveAPIManager {
           x,
           i;
         if (!o || g('rvt').hidden) return;
-        if (rvSec === 'batch') h = '<div>' + rvMsg + '</div>';
-        else if (rvSec === 'bad' || rvSec === 'stat') {
+        g('rvl').innerHTML = rvLog.slice(-5).join('<br>');
+        g('rvp').innerHTML = pastHtml('data-t="pastload" data-i');
+        rvStatus();
+        if (rvSec === 'graph') {
+          var w = Math.max(240, (g('rvt').clientWidth || window.innerWidth) - 12);
+          h = '<div style="font-size:12px;color:#aaa">先手から見た評価値。タップでその手へ移動</div>' + evSvg(w, Math.round(Math.min(w * 0.5, 230)));
+        } else if (rvSec === 'batch') {
+          if (rvBatch) h = '<div>' + rvBatchTxt + '</div><div class="gr"><button data-t="bstop">解析を中止</button></div>';
+          else
+            h =
+              '<div class="gr"><button data-t="bm_d"' + (rvOpt.m === 'd' ? ' style="outline:2px solid #4af"' : '') + '>深さで解析</button><button data-t="bm_t"' + (rvOpt.m === 't' ? ' style="outline:2px solid #4af"' : '') + '>時間で解析</button></div>' +
+              '<div class="it"><span>' + (rvOpt.m === 'd' ? '深さ' : '1局面あたり(秒)') + '</span><input type="number" id="rvov" min="1" value="' + (rvOpt.m === 'd' ? rvOpt.d : rvOpt.t) + '" style="width:90px;font-size:16px"></div>' +
+              '<div class="gr"><button data-t="bgo">解析開始</button></div>';
+        } else if (rvSec === 'bad' || rvSec === 'stat') {
           x = rvLoss();
           var ok = x.L.filter(function (v) {
             return v != null;
@@ -6468,19 +6616,11 @@ class DriveAPIManager {
               var avg = ls.reduce(function (p, q) { return p + q; }, 0) / ls.length;
               h += '<div>' + (c ? '△後手' : '▲先手') + ': 平均損失 ' + Math.round(avg) + 'cp / 疑問手 ' + ls.filter(function (l) { return l >= 70 && l < 150; }).length + ' / 悪手 ' + ls.filter(function (l) { return l >= 150 && l < 300; }).length + ' / 大悪手 ' + ls.filter(function (l) { return l >= 300; }).length + '</div>';
             });
-        } else if (rvSec === 'past') {
-          var arr = [];
-          try {
-            arr = JSON.parse(localStorage.getItem('shogiGames') || '[]');
-          } catch (e) {}
-          arr.forEach(function (e, k) {
-            h += '<div class="it"><span>' + new Date(e.t).toLocaleString('ja-JP') + '  ' + e.n + '手 ' + (e.res || '') + '</span><button data-t="pastload" data-i="' + k + '">開く</button></div>';
-          });
-          if (!h) h = '<div>保存された対局はありません</div>';
         } else if (rvSec === 'gd') {
-          var ok = gdMgr().checker().ok;
-          h = '<div>状態: ' + (ok ? 'ログイン済み' : '未ログイン') + '</div><div class="gr">' +
-            (ok ? '<button data-t="gdout">ログアウト</button>' : '<button data-t="gdlogin">ログイン</button>') +
+          var okk = gdMgr().checker().ok;
+          h =
+            '<div>状態: ' + (okk ? 'ログイン済み' : gdWait ? '認証中' : '未ログイン') + '</div><div class="gr">' +
+            (gdWait ? '<button data-t="gdcancel">認証をやめる</button>' : okk ? '<button data-t="gdout">ログアウト</button>' : '<button data-t="gdlogin">ログイン</button>') +
             '<button data-t="gdmbup">定跡を保存</button><button data-t="gdmbdl">定跡を読み込み</button>' +
             '<button data-t="gdkifup">この棋譜を保存</button><button data-t="gdkifls">保存した棋譜の一覧</button>' +
             '<button data-t="gdgup">対局記録を保存</button><button data-t="gddl">対局記録を読み込み</button></div>';
@@ -6490,7 +6630,7 @@ class DriveAPIManager {
           });
         } else if (rvSec === 'mb') {
           var l = mbList(P);
-          h = '<div>この局面の自分用定跡</div>';
+          h = '<div>この局面の自分用定跡(盤で指すだけで登録するには、盤の下の「定跡登録」をONに)</div>';
           l.forEach(function (e, k) {
             var tx = e.u;
             try {
@@ -6521,7 +6661,7 @@ class DriveAPIManager {
           try {
             var gm = kifParse(kifDecode(await fl.arrayBuffer()), 1);
             if (gm) {
-              g('rvt').hidden = true;
+              rvClose();
               rvLoadMoves(gm.moves);
             } else alert('読み込めませんでした(平手の棋譜だけ対応しています)');
           } catch (e) {
@@ -6579,19 +6719,55 @@ class DriveAPIManager {
               rvPaint();
             }
           } else if (v === 'tool') rvTools();
+          else if (v === 'mbr') {
+            mbReg = mbReg ? 0 : 1;
+            rvPaint();
+          } else if (v === 'mbp') {
+            var e2 = mbList(P)[+bt.dataset.i];
+            if (e2 && legal(P).indexOf(u2m(e2.u)) >= 0) doMove(u2m(e2.u));
+          } else if (v === 'mbd') {
+            var o3 = mbLoad(),
+              k3 = mbKey(P);
+            if (o3[k3]) {
+              o3[k3].splice(+bt.dataset.i, 1);
+              if (!o3[k3].length) delete o3[k3];
+              mbSave(o3);
+              rvPaint();
+            }
+          }
         };
         g('rvt').onclick = function (e) {
+          var sv = e.target.closest('svg');
+          if (sv) {
+            var r = sv.getBoundingClientRect(),
+              vw = +sv.getAttribute('viewBox').split(' ')[2],
+              n = hist.length + fut.length;
+            rvGo(Math.round(((((e.clientX - r.left) / (r.width || 1)) * vw - 30) / (vw - 40)) * n));
+            rvSection();
+            return;
+          }
           var bt = e.target.closest('button');
           if (!bt) return;
           var v = bt.dataset.t,
             i = +bt.dataset.i,
             l;
-          if (v === 'x') g('rvt').hidden = true;
-          else if (v === 'graph') {
-            g('rvt').hidden = true;
-            evOpen();
-          } else if (v === 'batch') rvBatchRun();
-          else if (v === 'bad' || v === 'stat' || v === 'past' || v === 'mb' || v === 'gd') {
+          if (v === 'x') rvClose();
+          else if (v === 'bm_d' || v === 'bm_t') {
+            rvOpt.m = v === 'bm_d' ? 'd' : 't';
+            rvSection();
+          } else if (v === 'bgo') {
+            var iv = g('rvov') ? Math.max(1, parseFloat(g('rvov').value) || 1) : 1;
+            if (rvOpt.m === 'd') {
+              rvOpt.d = Math.round(iv);
+              rvBatchRun({ depth: rvOpt.d });
+            } else {
+              rvOpt.t = iv;
+              rvBatchRun({ time: iv });
+            }
+          } else if (v === 'bstop') rvBatchStop();
+          else if (v === 'gdcancel') {
+            gdMgr().cancelAuth();
+          } else if (v === 'graph' || v === 'batch' || v === 'bad' || v === 'stat' || v === 'mb' || v === 'gd') {
             rvSec = v;
             if (v === 'gd') rvMsg = '';
             rvSection();
@@ -6601,7 +6777,7 @@ class DriveAPIManager {
             var s = prompt('USI形式の手順(例: 7g7f 3c3d)');
             if (s) {
               try {
-                g('rvt').hidden = true;
+                rvClose();
                 rvLoadMoves(bkParseMoves(s).seq);
               } catch (er) {
                 alert(er.message);
@@ -6613,22 +6789,22 @@ class DriveAPIManager {
             rvMsg = sf;
           } else if (v === 'main') {
             if (rvMain && !rvMain.sfen) {
-              g('rvt').hidden = true;
+              rvClose();
               rvLoadMoves(rvMain.moves, rvMain.evs);
             } else alert('本譜がありません');
           } else if (v === 'jump') {
-            g('rvt').hidden = true;
+            rvClose();
             rvGo(i);
           } else if (v === 'pastload') {
-            try {
-              var arr = JSON.parse(localStorage.getItem('shogiGames') || '[]');
-              g('rvt').hidden = true;
-              rvLoadMoves(arr[i].moves);
-            } catch (er) {}
+            var pl = pastList();
+            if (pl[i]) {
+              rvClose();
+              rvLoadMoves(pl[i].moves);
+            }
           } else if (v === 'mbplay') {
             l = mbList(P)[i];
             if (l && legal(P).indexOf(u2m(l.u)) >= 0) {
-              g('rvt').hidden = true;
+              rvClose();
               doMove(u2m(l.u));
             }
           } else if (v === 'mbnote') {
@@ -6692,6 +6868,7 @@ class DriveAPIManager {
         renderBtns();
         render();
         next();
+        rvAutoStart();
       }
 
       function toSfen(Q) {
@@ -7146,7 +7323,9 @@ class DriveAPIManager {
           if (V.ai === '0')
             h += '<div class="row"><b>読む深さ</b><div class="two"><div><small>' + (av ? 'AI1(先手)' : 'AI') + '</small>' + inp('D', '手') + '</div><div><small>' + (av ? 'AI2(後手)' : 'あなたの局面の解析') + '</small>' + inp('DU', '手') + '</div></div></div>';
         } else h += '<div class="row"><b>解析の深さ</b>' + inp('D', '手') + '</div>';
-        if (rvw) h += '<div class="row"><button data-k="rvfile" style="width:100%;padding:9px">棋譜ファイルを読み込む</button></div><div class="row"><button data-k="rvpast" style="width:100%;padding:9px">以前の対局</button></div>';
+        if (rvw) h += '<div class="row"><button data-k="rvfile" style="width:100%;padding:9px">棋譜ファイルを読み込む</button></div><div class="row"><b>以前の対局</b>' + pastList().map(function (e, k) {
+          return '<div style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:13px"><span style="flex:1">' + new Date(e.t).toLocaleString('ja-JP') + ' ' + e.n + '手 ' + (e.res || '') + '</span><button data-k="pg" data-v="' + k + '">開く</button></div>';
+        }).join('') + '</div>';
         if (sgSp) h += '<div class="row"><button data-k="flat" style="width:100%;padding:9px">平手に戻す</button></div>';
         h += '<div class="go"><button data-k="cancel">キャンセル</button><button data-k="go" class="main">開始</button></div></div>';
         g('sg').innerHTML = h;
@@ -7184,7 +7363,10 @@ class DriveAPIManager {
         rvNext = sgV.top === 'review' ? 1 : 0;
         newGame(sp, kp);
         if (after === 'file') g('rvf').click();
-        else if (after === 'past') rvTools('past');
+        else if (after && after.indexOf('pg:') === 0) {
+          var pl2 = pastList()[+after.slice(3)];
+          if (pl2) rvLoadMoves(pl2.moves);
+        }
       }
 
       g('sg').onclick = function (e) {
@@ -7214,10 +7396,14 @@ class DriveAPIManager {
           sgTitle = '';
           sgPaint();
         } else if (k === 'go') sgGo();
-        else if (k === 'rvfile' || k === 'rvpast') {
+        else if (k === 'rvfile') {
           sgRead();
           sgV.top = 'review';
-          sgGo(k === 'rvfile' ? 'file' : 'past');
+          sgGo('file');
+        } else if (k === 'pg') {
+          sgRead();
+          sgV.top = 'review';
+          sgGo('pg:' + b.dataset.v);
         }
         else if (k && b.dataset.v !== undefined) {
           sgRead();
@@ -7420,6 +7606,7 @@ class DriveAPIManager {
 
       /* 読む深さ: AIの手番=D、VS AIであなたの局面の解析=DU(AI vs AI の後手は DU) */
       function dFor(r) {
+        if (r.dep) return r.dep;
         var u = r.sfen || r.ex || r.scan ? 0 : aiAI ? r.play && P.side === 1 : mode === 'vs' && !r.play;
         return Math.max(1, Math.min(99, +g(u ? 'DU' : 'D').value || 14));
       }
@@ -7705,6 +7892,32 @@ class DriveAPIManager {
         if (r.fin) r.fin();
       }
 
+      /* 手抜き評価: 自分が何も指さず(パス)、相手が指したときの、相手の評価値の上がり具合 */
+      function passRun(r) {
+        var el = g('passI'),
+          ck = g('passOn');
+        if (!el || !ck || !ck.checked || over || editing || rvBatch || r.id !== gid) return;
+        if (mode === 'vs' && !aiAI && P.side !== human) return;
+        if (!curAn || curAn.ev == null || atk(P, P.k[P.side], P.side ^ 1)) {
+          el.textContent = '';
+          return;
+        }
+        var Q = clonePos(P),
+          ev = curAn.ev,
+          myId;
+        Q.side ^= 1;
+        anaOnce(Q, 600, function (v) {
+          if (myId !== gid || v == null) return;
+          if (Math.abs(v) >= 29000) {
+            el.textContent = v > 0 ? '手抜き: 相手に詰みあり 要対応' : '手抜き: 相手は詰まされる 余裕';
+            return;
+          }
+          var gain = Math.round(v + ev);
+          el.textContent = '手抜き: 相手の評価 ' + (gain >= 0 ? '+' : '') + gain + 'cp  ' + (gain >= 300 ? '要対応' : gain >= 100 ? '注意' : '余裕');
+        });
+        myId = gid;
+      }
+
       function yoBest(l) {
         clearTimeout(YO.gt);
         var r = YO.cur;
@@ -7725,7 +7938,9 @@ class DriveAPIManager {
         }
         yoPaint(r, 1);
         if (!r.play) {
-          yoScanStart(r, null);
+          yoScanStart(r, function () {
+            passRun(r);
+          });
           return;
         }
         var u = l.split(/\s+/)[1];
@@ -9384,6 +9599,12 @@ class DriveAPIManager {
         }
         s += '</g><text x="' + (pl + 3) + '" y="' + (pt + 9) + '" font-size="9" fill="#9cf">先手有利</text><text x="' + (pl + 3) + '" y="' + (pt + ih - 3) + '" font-size="9" fill="#f99">後手有利</text>';
         s += cnt ? '<path d="' + d + '" fill="none" stroke="#fc6" stroke-width="1.8"/>' + dots : '<text x="' + w / 2 + '" y="' + h / 2 + '" font-size="11" fill="#aaa" text-anchor="middle">評価値のデータがありません</text>';
+        if (rv && n > 0) {
+          var cx = X(Math.min(hist.length, n)),
+            cv = a[Math.min(hist.length, n)];
+          s += '<line x1="' + cx + '" x2="' + cx + '" y1="' + pt + '" y2="' + (pt + ih) + '" stroke="#3f3" stroke-width="3"/>';
+          if (cv != null) s += '<circle cx="' + cx + '" cy="' + Y(cv) + '" r="4.5" fill="#3f3" stroke="#000" stroke-width="1"/>';
+        }
         return s + '</svg>';
       }
 
@@ -9508,7 +9729,7 @@ class DriveAPIManager {
       }
 
       /* 1局面をエンジンで短時間評価する(手番側の評価値)。読めなければ null */
-      function anaOnce(Q, ms, cb) {
+      function anaOnce(Q, ms, cb, dep) {
         bkxStopEng();
         if (busy) {
           W.postMessage({ cmd: 'stop' });
@@ -9524,14 +9745,15 @@ class DriveAPIManager {
           },
           tmo = setTimeout(function () {
             done(null);
-          }, ms + 5000);
+          }, dep ? 90000 : ms + 5000);
         gid++;
         if (YO.state === 'ok') {
           YO.req = {
             id: gid,
             play: 0,
             t0: Date.now(),
-            ms: ms,
+            ms: dep ? 0 : ms,
+            dep: dep || 0,
             dcap: 0,
             mpv: 1,
             mv: {},
