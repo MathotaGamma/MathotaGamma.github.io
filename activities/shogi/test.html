@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>shogi test</title>
+    <script src="/statics/shogi/coi-serviceworker.js"></script>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: #222;
+      }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      canvas {
+        width: 200px;
+        height: 200px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="board" width="400" height="400"></canvas>
+    <script type="module">
+      import ShogiManager from '/statics/shogi/manager.js';
+      import ShogiBoard from '/statics/shogi/board-manager.js';
+
+      const manager = new ShogiManager();
+      manager.init().catch(console.error);
+
+      /* あなたは先手。指すとAIが(1秒考えて)後手を指す */
+      const board = new ShogiBoard(document.getElementById('board'), {
+        manager,
+        playerColor: 'b',
+        onMove: async (sfen) => {
+          if (!manager.legalMoves(sfen).length) return;
+          const r = await manager.analyze(sfen, { time: 1000, multipv: 1 });
+          const move = manager.legalMoves(sfen).includes(r.bestmove) ? r.bestmove : r.moves[0] && r.moves[0].move;
+          if (move) board.applyMove(move, { silent: true });
+        }
+      });
+    </script>
+  </body>
+</html>
