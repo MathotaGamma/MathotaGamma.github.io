@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v66
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v67
       ============================================================
 
       【概要】
@@ -4566,7 +4566,7 @@ class DriveAPIManager {
         app.style.setProperty('--pw', pw + 'px');
         var bh = g('btns').offsetHeight + (g('tac').hidden ? 0 : g('tac').offsetHeight + 4);
         bh += g('rvb').hidden ? 0 : g('rvb').offsetHeight + 4;
-        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, g('ed').offsetHeight + 8) : 48) + 12 + 4;
+        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, g('ed').offsetHeight + 8) : rv ? (g('rvt').hidden ? 120 : 170) : 48) + 12 + 4;
         var cP = Math.min((inW - 4) / 9, (inH - fixedH) / 10.7);
         var cL = Math.min((inW - 240) / 9, (inH - 8) / 10.7);
         var land = cL > cP * 1.08;
@@ -6092,6 +6092,7 @@ class DriveAPIManager {
         rvBatchTxt = '',
         rvLog = [],
         mbReg = 0,
+        rvToolOpen = 0,
         gdWait = 0;
 
       function rvLogAdd(tx) {
@@ -6112,8 +6113,27 @@ class DriveAPIManager {
 
       function rvClose() {
         g('rvt').hidden = true;
+        rvToolOpen = 0;
+        rvSec = '';
         if (!editing) g('info').hidden = false;
+        rvPaint();
         layoutSoon();
+      }
+
+      function rvNav(a) {
+        if (a === 'first') rvGo(0);
+        else if (a === 'prev') rvGo(hist.length - 1);
+        else if (a === 'next') rvGo(hist.length + 1);
+        else if (a === 'last') rvGo(hist.length + fut.length);
+        else if (a === 'auto') {
+          rvAuto = rvAuto ? 0 : 1;
+          rvAutoTick();
+        } else if (a === 'undo' && hist.length) {
+          rvGo(hist.length - 1);
+          fut = [];
+        }
+        rvPaint();
+        rvSection();
       }
 
       /* 研究を始めたら、深さ5で仮の解析を自動で始める(解析済みの局面は飛ばす) */
@@ -6165,7 +6185,7 @@ class DriveAPIManager {
 
       function rvPaint() {
         var el = g('rvb');
-        if (!rv || mode !== 'study' || editing) {
+        if (!rv || mode !== 'study' || editing || rvToolOpen) {
           if (!el.hidden) {
             el.hidden = true;
             layoutSoon();
@@ -6220,6 +6240,7 @@ class DriveAPIManager {
         gid++;
         render();
         rvPaint();
+        if (!g('rvt').hidden) rvSection();
         clearTimeout(rvT);
         rvT = setTimeout(function () {
           if (!rvBatch) next();
@@ -6448,8 +6469,7 @@ class DriveAPIManager {
 
       function gdSay(tx) {
         rvMsg = tx;
-        rvSec = 'gd';
-        rvSection();
+        if (rvSec === 'gd') rvSection();
       }
 
       function mbMerge(inc) {
@@ -6544,53 +6564,65 @@ class DriveAPIManager {
       }
 
       /* --- ツール画面 --- */
+      var RV_TOOLS = [
+        ['graph', '評価値グラフ', 1],
+        ['batch', '一括解析', 1],
+        ['bad', '悪手一覧', 1],
+        ['stat', '成績', 1],
+        ['mb', '自分用定跡', 1],
+        ['past', '以前の対局', 1],
+        ['gd', 'Googleドライブ', 1],
+        ['kif', '棋譜を保存(.kif)', 0],
+        ['load', '棋譜を読み込む', 0],
+        ['usi', '手順を貼り付け', 0],
+        ['sfen', '局面をコピー', 0],
+        ['main', '本譜に戻す', 0]
+      ];
+
       function rvTools(sec) {
         if (!rv) toStudy();
         g('menu').hidden = true;
-        if (sec) rvSec = sec;
-        var el = g('rvt');
-        el.innerHTML =
-          '<div><b>研究ツール</b> <button data-t="x">閉じる</button> <span id="rvs" style="font-size:12px;color:#fc6"></span></div><div class="gr">' +
-          [
-            ['graph', '評価値グラフ'],
-            ['batch', '一括解析'],
-            ['bad', '悪手一覧'],
-            ['stat', '成績'],
-            ['kif', '棋譜を保存(.kif)'],
-            ['load', '棋譜を読み込む'],
-            ['usi', '手順を貼り付け'],
-            ['sfen', '局面をコピー'],
-            ['mb', '自分用定跡'],
-            ['gd', 'Googleドライブ'],
-            ['main', '本譜に戻す']
-          ]
-            .map(function (b) {
-              return '<button data-t="' + b[0] + '">' + b[1] + '</button>';
-            })
-            .join('') +
-          '</div><div id="rvl" style="font-size:12px;color:#aaa"></div><div id="rvo"></div><div style="margin-top:8px"><b>以前の対局</b></div><div id="rvp"></div>';
+        rvSec = sec || '';
+        rvToolOpen = 1;
         g('info').hidden = true;
-        el.hidden = false;
+        g('rvb').hidden = true;
+        g('rvt').hidden = false;
         layoutSoon();
         rvSection();
       }
 
       function rvSection() {
-        var o = g('rvo'),
+        var o = g('rvt'),
           h = '',
           x,
-          i;
-        if (!o || g('rvt').hidden) return;
-        g('rvl').innerHTML = rvLog.slice(-5).join('<br>');
-        g('rvp').innerHTML = pastHtml('data-t="pastload" data-i');
-        rvStatus();
+          i,
+          ttl = '研究ツール';
+        if (!o || o.hidden) return;
+        RV_TOOLS.forEach(function (b) {
+          if (b[0] === rvSec) ttl = b[1];
+        });
+        var head = '<div class="it"><button data-t="back">' + (rvSec ? '← 戻る' : '閉じる') + '</button><b style="flex:1">' + ttl + '</b><span id="rvs" style="font-size:12px;color:#fc6"></span></div>';
+        if (!rvSec) {
+          o.innerHTML =
+            head + '<div class="gr">' +
+            RV_TOOLS.map(function (b) {
+              return '<button data-t="' + b[0] + '">' + b[1] + '</button>';
+            }).join('') +
+            '</div><div style="font-size:12px;color:#aaa">' + rvLog.slice(-4).join('<br>') + '</div>';
+          rvStatus();
+          return;
+        }
         if (rvSec === 'graph') {
           var w = Math.max(240, (g('rvt').clientWidth || window.innerWidth) - 12);
-          h = '<div style="font-size:12px;color:#aaa">先手から見た評価値。タップでその手へ移動</div>' + evSvg(w, Math.round(Math.min(w * 0.5, 230)));
+          h =
+            '<div style="font-size:12px;color:#aaa">先手から見た評価値。タップでその手へ移動</div>' + evSvg(w, Math.round(Math.min(w * 0.5, 230))) +
+            '<div class="gr"><button data-t="nv" data-a="first">⏮</button><button data-t="nv" data-a="prev">◀</button><button data-t="nv" data-a="next">▶</button><button data-t="nv" data-a="last">⏭</button><button data-t="nv" data-a="auto">' + (rvAuto ? '■' : '自動') + '</button><button data-t="nv" data-a="undo">待った</button></div>' +
+            '<div style="font-size:13px;color:#ccc">' + hist.length + ' / ' + (hist.length + fut.length) + '手目</div>';
         } else if (rvSec === 'batch') {
-          if (rvBatch) h = '<div>' + rvBatchTxt + '</div><div class="gr"><button data-t="bstop">解析を中止</button></div>';
+          h = '<div style="font-size:12px;color:#aaa">' + rvLog.slice(-6).join('<br>') + '</div>';
+          if (rvBatch) h += '<div>' + rvBatchTxt + '</div><div class="gr"><button data-t="bstop">解析を中止</button></div>';
           else
-            h =
+            h +=
               '<div class="gr"><button data-t="bm_d"' + (rvOpt.m === 'd' ? ' style="outline:2px solid #4af"' : '') + '>深さで解析</button><button data-t="bm_t"' + (rvOpt.m === 't' ? ' style="outline:2px solid #4af"' : '') + '>時間で解析</button></div>' +
               '<div class="it"><span>' + (rvOpt.m === 'd' ? '深さ' : '1局面あたり(秒)') + '</span><input type="number" id="rvov" min="1" value="' + (rvOpt.m === 'd' ? rvOpt.d : rvOpt.t) + '" style="width:90px;font-size:16px"></div>' +
               '<div class="gr"><button data-t="bgo">解析開始</button></div>';
@@ -6616,6 +6648,8 @@ class DriveAPIManager {
               var avg = ls.reduce(function (p, q) { return p + q; }, 0) / ls.length;
               h += '<div>' + (c ? '△後手' : '▲先手') + ': 平均損失 ' + Math.round(avg) + 'cp / 疑問手 ' + ls.filter(function (l) { return l >= 70 && l < 150; }).length + ' / 悪手 ' + ls.filter(function (l) { return l >= 150 && l < 300; }).length + ' / 大悪手 ' + ls.filter(function (l) { return l >= 300; }).length + '</div>';
             });
+        } else if (rvSec === 'past') {
+          h = pastHtml('data-t="pastload" data-i');
         } else if (rvSec === 'gd') {
           var okk = gdMgr().checker().ok;
           h =
@@ -6641,7 +6675,8 @@ class DriveAPIManager {
           if (!l.length) h += '<div style="color:#aaa">なし</div>';
           h += '<div class="gr"><button data-t="mbadd">直前の手を登録</button><button data-t="mbbest">候補1位を登録</button><button data-t="mbexp">書き出し</button><button data-t="mbimp">読み込み</button></div>';
         }
-        o.innerHTML = h;
+        o.innerHTML = head + h;
+        rvStatus();
       }
 
       function rvInit() {
@@ -6752,6 +6787,12 @@ class DriveAPIManager {
             i = +bt.dataset.i,
             l;
           if (v === 'x') rvClose();
+          else if (v === 'back') {
+            if (rvSec) {
+              rvSec = '';
+              rvSection();
+            } else rvClose();
+          } else if (v === 'nv') rvNav(bt.dataset.a);
           else if (v === 'bm_d' || v === 'bm_t') {
             rvOpt.m = v === 'bm_d' ? 'd' : 't';
             rvSection();
@@ -6767,7 +6808,7 @@ class DriveAPIManager {
           } else if (v === 'bstop') rvBatchStop();
           else if (v === 'gdcancel') {
             gdMgr().cancelAuth();
-          } else if (v === 'graph' || v === 'batch' || v === 'bad' || v === 'stat' || v === 'mb' || v === 'gd') {
+          } else if (v === 'graph' || v === 'batch' || v === 'bad' || v === 'stat' || v === 'mb' || v === 'gd' || v === 'past') {
             rvSec = v;
             if (v === 'gd') rvMsg = '';
             rvSection();
