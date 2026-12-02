@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v63
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v65
       ============================================================
 
       【概要】
@@ -3503,6 +3503,318 @@
       };
     </script>
 
+    <script id="dapi">
+/* DriveAPIManager v6.6(Googleドライブ連携。必要な部分だけを使う)
+   前提: redirectUri のページは、このアプリと同一オリジンで、認証結果を localStorage('oauth_result') に書いて window.close() する */
+class DriveAPIManager {
+  static ver = '6.6';
+  constructor({ clientId, redirectUri, progress, space = 'appdata' }) {
+    if (!clientId || !redirectUri) throw new Error('引数にclient_idとredirect_uriを含めてください。');
+    if (space !== 'appdata' && space !== 'drive' && space !== 'file') throw new Error("spaceは'appdata'、'drive'、または'file'を指定してください。");
+    this.progress = progress || (() => {});
+    this.clientId = clientId;
+    this.redirectUri = redirectUri;
+    this.space = space;
+    this.rootId = space === 'appdata' ? 'appDataFolder' : 'root';
+    this.spacesParam = space === 'appdata' ? 'appDataFolder' : 'drive';
+    this.authScope = space === 'drive' ? 'https://www.googleapis.com/auth/drive' : space === 'file' ? 'https://www.googleapis.com/auth/drive.file' : 'https://www.googleapis.com/auth/drive.appdata';
+    const cachedToken = localStorage.getItem('dapi_access_token');
+    const cachedExpires = parseInt(localStorage.getItem('dapi_expires_at') || '0', 10);
+    const isAlive = cachedToken && cachedExpires > Date.now();
+    this.state = { loggedIn: isAlive ? true : false, token: isAlive ? cachedToken : null, expiresAt: cachedExpires, email: null };
+    this._authPromise = null;
+    this._idCache = {};
+  }
+
+  checker() {
+    return {
+      ok: this.state.loggedIn && !!this.state.token && this.state.expiresAt > Date.now(),
+      loggedIn: this.state.loggedIn && !!this.state.token,
+      expired: !this.state.loggedIn || this.state.expiresAt <= Date.now(),
+      token: this.state.token
+    };
+  }
+
+  _toJSON(raw) {
+    if (raw === null || raw === undefined) return raw;
+    if (typeof raw !== 'string') return raw;
+    if (raw === '') return raw;
+    try {
+      return JSON.parse(raw);
+    } catch (e) {
+      return raw;
+    }
+  }
+
+  async request(method = 'GET', path = '', options = {}) {
+    if (!this.state.loggedIn || !this.state.token) throw new Error('ログインしていません。先に auth() を実行してください。');
+    if (this.state.expiresAt && Date.now() > this.state.expiresAt) {
+      this.signOut();
+      throw new Error('アクセストークンの有効期限が切れています。再ログインが必要です。');
+    }
+    const upperMethod = method.toUpperCase();
+    const baseUrl = options.origin ? `https://www.googleapis.com/${path}` : `https://www.googleapis.com/drive/v3/${path}`;
+    const urlObj = new URL(baseUrl);
+    if (options.params) {
+      Object.keys(options.params).forEach((key) => {
+        if (options.params[key] !== undefined && options.params[key] !== null) urlObj.searchParams.append(key, options.params[key]);
+      });
+    }
+    const url = urlObj.toString();
+    this.progress(`request:${upperMethod}`, `${url}:start`);
+    const fetchOptions = { method: upperMethod, headers: { Authorization: `Bearer ${this.state.token}`, ...options.headers } };
+    if (options.body) {
+      if (typeof options.body === 'object' && !(options.body instanceof FormData) && !(options.body instanceof Blob)) {
+        fetchOptions.headers['Content-Type'] = 'application/json';
+        fetchOptions.body = JSON.stringify(options.body);
+      } else fetchOptions.body = options.body;
+    }
+    try {
+      const res = await fetch(url, fetchOptions);
+      if (res.status === 401) {
+        this.signOut();
+        throw new Error('認証エラー(401): セッションが破棄されました。');
+      }
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(`Drive API Error [${res.status}]: ${errData.error?.message || res.statusText}`);
+      }
+      let data;
+      if (res.status === 204) data = { ok: true };
+      else data = await res.text();
+      this.progress(`request:${upperMethod}`, `${url}:done`);
+      return data;
+    } catch (e) {
+      this.progress(`request:${upperMethod}`, `${url}:fail`);
+      throw e;
+    }
+  }
+
+  auth(silent = false, prompt = 'select_account') {
+    if (this._authPromise) return this._authPromise;
+    if (silent) {
+      if (this.state.loggedIn && this.state.token && this.state.expiresAt > Date.now()) return Promise.resolve({ ok: true, token: this.state.token, silent: true });
+      this.signOut();
+      return Promise.resolve({ ok: false, error: 'silent_auth_failed' });
+    }
+    if (this.state.loggedIn && this.state.token && this.state.expiresAt > Date.now()) return Promise.resolve({ ok: true, token: this.state.token, silent: true });
+    this.progress('auth', 'start');
+    const oauth2Endpoint = 'https://accounts.google.com/o/oauth2/v2/auth';
+    localStorage.removeItem('oauth_result');
+    const params = { client_id: this.clientId, redirect_uri: this.redirectUri, response_type: 'token', scope: this.authScope, state: 'debug_implicit_test' };
+    if (prompt) params.prompt = prompt;
+    const targetUrl = `${oauth2Endpoint}?${new URLSearchParams(params).toString()}`;
+    const popup = window.open(targetUrl, `oauth_popup_${Date.now()}`, 'width=500,height=600,left=100,top=100,menubar=no,toolbar=no,location=no,status=no');
+    if (!popup) return Promise.resolve({ ok: false, error: 'popup_blocked' });
+    try {
+      popup.focus();
+    } catch (e) {}
+    this._authPromise = new Promise((resolve) => {
+      let resolved = false,
+        closedDetectedAt = null;
+      const GRACE_MS = 500;
+      const finish = (result) => {
+        if (resolved) return;
+        resolved = true;
+        clearInterval(pollTimer);
+        clearTimeout(blockCheckTimer);
+        this._authPromise = null;
+        resolve(result);
+      };
+      const pollTimer = setInterval(() => {
+        const rawResult = localStorage.getItem('oauth_result');
+        if (rawResult) {
+          localStorage.removeItem('oauth_result');
+          try {
+            const data = JSON.parse(rawResult);
+            if (data.error) {
+              finish({ ok: false, error: data.error });
+              return;
+            }
+            if (data.token) {
+              const expiresAt = Date.now() + 3600 * 1000 - 5 * 60 * 1000;
+              this.state.loggedIn = true;
+              this.state.token = data.token;
+              this.state.expiresAt = expiresAt;
+              localStorage.setItem('dapi_access_token', data.token);
+              localStorage.setItem('dapi_expires_at', expiresAt.toString());
+              finish({ ok: true, token: data.token, silent: false });
+            }
+          } catch (e) {
+            finish({ ok: false, error: e.message || String(e) });
+          }
+          return;
+        }
+        const isClosed = popup.closed === true || popup.closed === undefined;
+        if (isClosed) {
+          if (closedDetectedAt === null) {
+            closedDetectedAt = Date.now();
+            return;
+          }
+          if (Date.now() - closedDetectedAt >= GRACE_MS) finish({ ok: false, error: 'popup_closed_by_user' });
+        } else closedDetectedAt = null;
+      }, 200);
+      const blockCheckTimer = setTimeout(() => {
+        if (!resolved && (popup.closed === true || popup.closed === undefined)) finish({ ok: false, error: 'popup_blocked' });
+      }, 300);
+    });
+    return this._authPromise;
+  }
+
+  signOut() {
+    this.state.loggedIn = false;
+    this.state.token = null;
+    this.state.expiresAt = 0;
+    this.state.email = null;
+    this._idCache = {};
+    localStorage.removeItem('dapi_access_token');
+    localStorage.removeItem('dapi_expires_at');
+  }
+
+  filterPath({ path }) {
+    if (path === undefined || path === null) return '';
+    return path.split('/').filter(Boolean).join('/');
+  }
+
+  async getPath({ fileId }) {
+    if (!fileId || fileId === this.rootId) return '';
+    const names = [];
+    let currentId = fileId;
+    try {
+      do {
+        const raw = await this.request('GET', `files/${currentId}`, { params: { fields: 'name, parents' } });
+        if (!raw) break;
+        const res = this._toJSON(raw);
+        if (!res) break;
+        names.unshift(res.name);
+        currentId = res.parents && res.parents.length > 0 ? res.parents[0] : null;
+      } while (currentId && currentId !== this.rootId);
+      return names.join('/');
+    } catch (e) {
+      return '';
+    }
+  }
+
+  async integration({ path, fileId }) {
+    const cleanPath = path !== undefined && path !== null ? this.filterPath({ path }) : null;
+    let _path = cleanPath,
+      id = fileId;
+    if (_path === null && id) _path = await this.getPath({ fileId: id });
+    else if (_path !== null && !id) id = await this.getFileId({ path: _path });
+    return { path: _path, fileId: id };
+  }
+
+  async getFileId({ path }) {
+    const cleanPath = this.filterPath({ path });
+    const parts = cleanPath.split('/').filter(Boolean);
+    if (parts.length === 0) return this.rootId;
+    if (this._idCache[cleanPath]) return this._idCache[cleanPath];
+    let parentId = this.rootId;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i],
+        _path = parts.slice(0, i + 1).join('/'),
+        id = this._idCache[_path];
+      if (id) {
+        parentId = id;
+        continue;
+      }
+      let q = `'${parentId}' in parents and name = '${part}' and trashed = false`;
+      if (i !== parts.length - 1) q += ` and mimeType = 'application/vnd.google-apps.folder'`;
+      const res = this._toJSON(await this.request('GET', 'files', { params: { q, spaces: this.spacesParam, fields: 'files(id)' } }));
+      if (!res.files || res.files.length === 0) return null;
+      parentId = res.files[0].id;
+      this._idCache[_path] = parentId;
+    }
+    return parentId;
+  }
+
+  async createFile({ parentPath, parentId, name, mimeType, description = '' }) {
+    const resolved = await this.integration({ path: parentPath, fileId: parentId });
+    const _parentId = resolved.fileId,
+      _parentPath = resolved.path;
+    if ((_parentPath !== '' && !_parentPath) || !name || !mimeType) return null;
+    return this._toJSON(await this.request('POST', 'files', { body: { name, mimeType, parents: [_parentId], description } }));
+  }
+
+  async createFolder({ path, fileId }) {
+    const resolved = await this.integration({ path, fileId });
+    const currentPath = resolved.path,
+      parts = currentPath.split('/').filter(Boolean);
+    if (parts.length === 0) return this.rootId;
+    if (this._idCache[currentPath]) return this._idCache[currentPath];
+    let lastId = this.rootId;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i],
+        parent = parts.slice(0, i).join('/'),
+        fullSubPath = parent ? `${parent}/${part}` : part;
+      let targetId = this._idCache[fullSubPath];
+      if (!targetId) targetId = await this.getFileId({ path: fullSubPath });
+      if (!targetId) {
+        const created = await this.createFile({ parentPath: parent, name: part, mimeType: 'application/vnd.google-apps.folder' });
+        targetId = created.id;
+      }
+      lastId = targetId;
+      this._idCache[fullSubPath] = lastId;
+    }
+    return lastId;
+  }
+
+  async getParentId({ path }) {
+    const cleanPath = this.filterPath({ path });
+    if (cleanPath === '') return null;
+    const parentId = await this.getFileId({ path: cleanPath.split('/').slice(0, -1).join('/') });
+    return parentId ? [parentId] : [];
+  }
+
+  async listFiles({ path, fileId }) {
+    const resolved = await this.integration({ path, fileId });
+    const parentId = resolved.fileId,
+      parentPath = resolved.path;
+    if (!parentId) return null;
+    const q = `'${parentId}' in parents and trashed = false`;
+    let children = [],
+      pageToken = null;
+    do {
+      const params = { q, spaces: this.spacesParam, fields: 'nextPageToken, files(id, name, mimeType, size, createdTime, modifiedTime)', pageSize: 100 };
+      if (pageToken) params.pageToken = pageToken;
+      const res = this._toJSON(await this.request('GET', 'files', { params }));
+      if (res.files && res.files.length > 0) {
+        for (const file of res.files) this._idCache[parentPath ? `${parentPath}/${file.name}` : file.name] = file.id;
+        children = children.concat(res.files);
+      }
+      pageToken = res.nextPageToken;
+    } while (pageToken);
+    return children;
+  }
+
+  async saveFile({ path, fileId, data, mimeType = 'application/json' }) {
+    const cleanPath = this.filterPath({ path });
+    if (!cleanPath) return { ok: false };
+    const { fileId: _fileId } = await this.integration({ path, fileId });
+    let _mimeType = mimeType,
+      bodyData = data;
+    if (typeof data === 'object' && !(data instanceof Blob) && !(data instanceof ArrayBuffer)) {
+      bodyData = JSON.stringify(data);
+      _mimeType = 'application/json';
+    }
+    const put = (id) => this.request('PATCH', `upload/drive/v3/files/${id}`, { origin: true, params: { uploadType: 'media' }, headers: { 'Content-Type': _mimeType }, body: bodyData });
+    if (_fileId && _fileId !== this.rootId) return this._toJSON(await put(_fileId));
+    const list = cleanPath.split('/'),
+      name = list.pop();
+    let parentId = (await this.getParentId({ path: cleanPath }))?.[0] ?? null;
+    if (!parentId) parentId = await this.createFolder({ path: list.join('/') });
+    const created = await this.createFile({ parentId, name, mimeType: _mimeType });
+    return this._toJSON(await put(created.id));
+  }
+
+  async getFile({ path, fileId }) {
+    const _fileId = fileId ?? (await this.getFileId({ path }));
+    if (!_fileId) return null;
+    return await this.request('GET', `files/${_fileId}`, { params: { alt: 'media' } });
+  }
+}
+</script>
+
     <script>
       /* ===== 置き場所の設定(ファイルの場所を変えたときは、ここだけ書き換える) =====
          取得先は上から順に試し、最初に取得できたものを使う。
@@ -4963,7 +5275,7 @@
           ')';
       }
 
-      function exportKif() {
+      function kifText() {
         var tot = [0, 0],
           f2 = function (n) {
             return String(n).padStart(2, '0');
@@ -4998,7 +5310,12 @@
             (h.inf ? '*' + h.inf + '\n' : '');
         });
         if (over && endKif) t += String(fullRec().length + 1).padStart(4, ' ') + ' ' + endKif + '\n' + endTxt + '\n';
-        var a = document.createElement('a');
+        return t;
+      }
+
+      function exportKif() {
+        var t = kifText(),
+          a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' }));
         a.download = 'shogi_' + Date.now() + '.kif';
         a.click();
@@ -5986,6 +6303,111 @@
         return 1;
       }
 
+      /* --- Googleドライブ(DriveAPIManager。MathotaGamma の drive-api と同じ認証) --- */
+      var GD_CLIENT = '673216051028-hjomu6c8livrv4ga0c0f37o3i3qt0dso.apps.googleusercontent.com',
+        GD_REDIR = 'https://mathotagamma.github.io/statics/drive-api/oauth2callback',
+        GD_DIR = 'ShogiTanuki',
+        DAPI = null,
+        gdFiles = [];
+
+      function gdMgr() {
+        return DAPI || (DAPI = new DriveAPIManager({ clientId: GD_CLIENT, redirectUri: GD_REDIR, space: 'file' }));
+      }
+
+      function gdSay(tx) {
+        rvMsg = tx;
+        rvSec = 'gd';
+        rvSection();
+      }
+
+      function mbMerge(inc) {
+        var o = mbLoad();
+        Object.keys(inc).forEach(function (k) {
+          var l = o[k] || [];
+          inc[k].forEach(function (e) {
+            if (!l.some(function (q) { return q.u === e.u; })) l.push(e);
+          });
+          o[k] = l;
+        });
+        mbSave(o);
+      }
+
+      async function gdAct(kind, i) {
+        var m = gdMgr(),
+          F = GD_DIR,
+          tx,
+          arr;
+        try {
+          if (kind === 'gdout') {
+            m.signOut();
+            gdSay('ログアウトしました');
+            return;
+          }
+          if (!m.checker().ok) {
+            var r = await m.auth(false);
+            if (!r.ok) {
+              gdSay('ログインできませんでした: ' + r.error);
+              return;
+            }
+          }
+          if (kind === 'gdlogin') gdSay('ログインしました');
+          else if (kind === 'gdmbup') {
+            gdSay('保存中…');
+            await m.saveFile({ path: F + '/my_book.json', data: mbLoad() });
+            gdSay('自分用定跡を保存しました');
+          } else if (kind === 'gdmbdl') {
+            gdSay('読み込み中…');
+            tx = await m.getFile({ path: F + '/my_book.json' });
+            if (!tx) gdSay('Driveに自分用定跡がありません');
+            else {
+              mbMerge(JSON.parse(tx));
+              gdSay('自分用定跡を取り込みました');
+              rvPaint();
+            }
+          } else if (kind === 'gdgup') {
+            gdSay('保存中…');
+            arr = JSON.parse(localStorage.getItem('shogiGames') || '[]');
+            await m.saveFile({ path: F + '/games.json', data: arr });
+            gdSay('対局記録(' + arr.length + '局)を保存しました');
+          } else if (kind === 'gddl') {
+            gdSay('読み込み中…');
+            tx = await m.getFile({ path: F + '/games.json' });
+            if (!tx) gdSay('Driveに対局記録がありません');
+            else {
+              var inc = JSON.parse(tx),
+                cur = JSON.parse(localStorage.getItem('shogiGames') || '[]');
+              inc.forEach(function (e) {
+                if (!cur.some(function (q) { return q.id === e.id; })) cur.push(e);
+              });
+              cur.sort(function (a, b) { return b.t - a.t; });
+              cur.length = Math.min(cur.length, 50);
+              localStorage.setItem('shogiGames', JSON.stringify(cur));
+              gdSay('対局記録を取り込みました。「以前の対局」から開けます');
+            }
+          } else if (kind === 'gdkifup') {
+            var d = new Date(),
+              z = function (n) { return String(n).padStart(2, '0'); },
+              nm = 'game_' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '_' + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds()) + '.kif';
+            gdSay('保存中…');
+            await m.saveFile({ path: F + '/kif/' + nm, data: kifText(), mimeType: 'text/plain;charset=utf-8' });
+            gdSay('棋譜を保存しました: ' + nm);
+          } else if (kind === 'gdkifls') {
+            gdSay('一覧を取得中…');
+            gdFiles = ((await m.listFiles({ path: F + '/kif' })) || []).filter(function (e) { return /\.kif/i.test(e.name); }).sort(function (a, b) { return a.name < b.name ? 1 : -1; });
+            gdSay(gdFiles.length ? 'Driveの棋譜(' + gdFiles.length + '件)' : 'Driveに棋譜がありません');
+          } else if (kind === 'gdopen') {
+            tx = await m.getFile({ fileId: gdFiles[i].id });
+            var gm = kifParse(tx, 1);
+            if (gm) {
+              g('rvt').hidden = true;
+              rvLoadMoves(gm.moves);
+            } else gdSay('読み込めませんでした(平手の棋譜だけ対応しています)');
+          }
+        } catch (e) {
+          gdSay('失敗しました: ' + e.message);
+        }
+      }
+
       /* --- ツール画面 --- */
       function rvTools(sec) {
         if (!rv) toStudy();
@@ -6005,6 +6427,7 @@
             ['past', '以前の対局'],
             ['sfen', '局面をコピー'],
             ['mb', '自分用定跡'],
+            ['gd', 'Googleドライブ'],
             ['main', '本譜に戻す']
           ]
             .map(function (b) {
@@ -6054,6 +6477,17 @@
             h += '<div class="it"><span>' + new Date(e.t).toLocaleString('ja-JP') + '  ' + e.n + '手 ' + (e.res || '') + '</span><button data-t="pastload" data-i="' + k + '">開く</button></div>';
           });
           if (!h) h = '<div>保存された対局はありません</div>';
+        } else if (rvSec === 'gd') {
+          var ok = gdMgr().checker().ok;
+          h = '<div>状態: ' + (ok ? 'ログイン済み' : '未ログイン') + '</div><div class="gr">' +
+            (ok ? '<button data-t="gdout">ログアウト</button>' : '<button data-t="gdlogin">ログイン</button>') +
+            '<button data-t="gdmbup">定跡を保存</button><button data-t="gdmbdl">定跡を読み込み</button>' +
+            '<button data-t="gdkifup">この棋譜を保存</button><button data-t="gdkifls">保存した棋譜の一覧</button>' +
+            '<button data-t="gdgup">対局記録を保存</button><button data-t="gddl">対局記録を読み込み</button></div>';
+          if (rvMsg) h += '<div>' + rvMsg + '</div>';
+          gdFiles.forEach(function (e, k) {
+            h += '<div class="it"><span>' + e.name + '</span><button data-t="gdopen" data-i="' + k + '">開く</button></div>';
+          });
         } else if (rvSec === 'mb') {
           var l = mbList(P);
           h = '<div>この局面の自分用定跡</div>';
@@ -6157,10 +6591,11 @@
             g('rvt').hidden = true;
             evOpen();
           } else if (v === 'batch') rvBatchRun();
-          else if (v === 'bad' || v === 'stat' || v === 'past' || v === 'mb') {
+          else if (v === 'bad' || v === 'stat' || v === 'past' || v === 'mb' || v === 'gd') {
             rvSec = v;
+            if (v === 'gd') rvMsg = '';
             rvSection();
-          } else if (v === 'kif') exportKif();
+          } else if (v.indexOf('gd') === 0) gdAct(v, i); else if (v === 'kif') exportKif();
           else if (v === 'load') g('rvf').click();
           else if (v === 'usi') {
             var s = prompt('USI形式の手順(例: 7g7f 3c3d)');
@@ -6649,7 +7084,13 @@
       function sgNorm() {
         var V = sgV;
         if (!V.top) V.top = 'play';
-        if (!V.card) V.card = V.mode === 'aivai' ? 'aa' : V.mode === 'study' ? 'hh' : V.side === '1' ? 'ah' : V.side === 'r' ? 'hr' : 'ha';
+        if (!V.p0) {
+          var cd = V.mode === 'aivai' ? 'aa' : V.mode === 'study' ? 'hh' : V.side === '1' ? 'ah' : V.side === 'r' ? 'hr' : 'ha';
+          V.p0 = cd === 'ah' || cd === 'aa' ? 'a' : 'h';
+          V.p1 = cd === 'ha' || cd === 'hr' || cd === 'aa' ? 'a' : 'h';
+          V.rs = cd === 'hr' ? '1' : '0';
+        }
+        V.card = V.p0 === 'h' && V.p1 === 'h' ? 'hh' : V.p0 === 'a' && V.p1 === 'a' ? 'aa' : V.rs === '1' ? 'hr' : V.p0 === 'h' ? 'ha' : 'ah';
         if (V.top === 'review') V.mode = 'study';
         else {
           V.mode = V.card === 'aa' ? 'aivai' : V.card === 'hh' ? 'study' : 'vs';
@@ -6686,7 +7127,8 @@
         if (!rvw)
           h += sgLock
             ? '<div class="row"><b>あなたの手番</b><div style="font-size:16px;color:#fc6">' + (V.side === '1' ? '後手' : '先手') + '</div></div>'
-            : '<div class="row"><b>組み合わせ</b>' + seg('card', [['ha', '人間 vs AI'], ['ah', 'AI vs 人間'], ['hh', '人間 vs 人間'], ['aa', 'AI vs AI'], ['hr', 'ランダム']]) + '</div>';
+            : '<div class="row"><b>先手</b>' + seg('p0', [['h', '人間'], ['a', 'AI']]) + '</div><div class="row"><b>後手</b>' + seg('p1', [['h', '人間'], ['a', 'AI']]) + '</div>' +
+              (V.p0 !== V.p1 ? '<div class="row"><b>人間の手番</b>' + seg('rs', [['0', 'このまま'], ['1', 'ランダム']]) + '</div>' : '');
         var tmRows = function (sx, title) {
           var r = '<div class="row"><b>' + title + '</b>' + seg('tm' + sx, [['n', '制限なし'], ['s', '切れ負け'], ['b', '秒読み'], ['f', 'フィッシャー']]) + '</div>';
           if (V['tm' + sx] !== 'n') r += '<div class="row"><b>持ち時間(分)</b>' + seg('base' + sx, [['1', '1'], ['3', '3'], ['5', '5'], ['10', '10'], ['c', '任意']]) + (V['base' + sx] === 'c' ? inp('base' + sx + 'C', '分') : '') + '</div>';
