@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v68
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v69
       ============================================================
 
       【概要】
@@ -986,6 +986,24 @@
         bottom: -16px;
         background: #223;
         padding: 8px 0 4px;
+      }
+      .path {
+        display: flex;
+        gap: 4px;
+        overflow-x: auto;
+        white-space: nowrap;
+        padding: 2px 0;
+        position: relative;
+      }
+      .path .chip {
+        flex: none;
+      }
+      .path .cur {
+        background: #4a8;
+        color: #fff;
+      }
+      .path .fut {
+        opacity: 0.55;
       }
       #rvb .chip {
         font-size: 13px;
@@ -5288,7 +5306,9 @@ class DriveAPIManager {
             (diffTxt(x.s, m.list[0].s) ? '  最善比 ' + diffTxt(x.s, m.list[0].s) : '') +
             '  (深度' +
             x.d +
-            ')</div>';
+            ')' +
+            (bkEd ? ' <button class="mbadd" data-mc="' + x.m + '">＋定跡</button>' : '') +
+            '</div>';
         });
         if (m.worst) h += '<div style="color:#f88">最悪手 ' + mvT(m.worst.m, 0, 1) + '  ' + fmtS(m.worst.s) + '</div>';
         g('cand').innerHTML = h;
@@ -5380,6 +5400,9 @@ class DriveAPIManager {
         mode = aiAI ? 'vs' : g('mode').value;
         rv = rvNext && mode === 'study' ? 1 : 0;
         rvNext = 0;
+        bkEd = bkEdNext && rv ? 1 : 0;
+        bkEdNext = 0;
+        mbReg = bkEd ? 1 : 0;
         fut = [];
         rvMain = null;
         rvEndEv = null;
@@ -6092,6 +6115,9 @@ class DriveAPIManager {
 
       /* ===== 研究: 棋譜の移動・グラフ・一括解析・悪手・以前の対局・自分用定跡 ===== */
       var rvAutoT = 0,
+        bkEd = 0,
+        bkEdNext = 0,
+        mbLn = [],
         rvMsg = '',
         rvOpt = { m: 'd', d: 12, t: 1 },
         rvBatchId = 0,
@@ -6145,7 +6171,7 @@ class DriveAPIManager {
       /* 研究を始めたら、深さ5で仮の解析を自動で始める(解析済みの局面は飛ばす) */
       function rvAutoStart() {
         setTimeout(function () {
-          if (rv && !rvBatch && !editing && !nnWait && fullRec().some(function (h) { return h.ev == null; })) rvBatchRun({ depth: 5, auto: 1, onlyMissing: 1 });
+          if (rv && !bkEd && !rvBatch && !editing && !nnWait && fullRec().some(function (h) { return h.ev == null; })) rvBatchRun({ depth: 5, auto: 1, onlyMissing: 1 });
         }, 800);
       }
 
@@ -6208,6 +6234,21 @@ class DriveAPIManager {
             el.hidden = true;
             layoutSoon();
           }
+          return;
+        }
+        if (bkEd) {
+          var chips = '<button class="chip' + (hist.length === 0 ? ' cur' : '') + '" data-r="goto" data-i="0">初期</button>';
+          fullRec().forEach(function (h, i) {
+            chips += '<button class="chip' + (i + 1 === hist.length ? ' cur' : i + 1 > hist.length ? ' fut' : '') + '" data-r="goto" data-i="' + (i + 1) + '">' + h.txt + '</button>';
+          });
+          el.innerHTML = '<div class="path">' + chips + '</div><div class="rr"><button data-r="prev">◀ 一手戻る</button><button data-r="first">最初へ</button><button data-r="tool">管理</button><button data-r="bkoff">定跡編集を終える</button></div>';
+          var pa = el.querySelector('.path'),
+            cu = el.querySelector('.cur');
+          el.hidden = false;
+          if (pa && cu) pa.scrollLeft = cu.offsetLeft - pa.clientWidth / 2;
+          bkcKey = '';
+          bkcPaint();
+          layoutSoon();
           return;
         }
         var w = Math.max(240, Math.min(window.innerWidth - 8, 560)),
@@ -6442,7 +6483,7 @@ class DriveAPIManager {
           u = m2u(m),
           j;
         for (j = 0; j < l.length; j++) if (l[j].u === u) return 0;
-        l.push({ u: u, n: note || '' });
+        l.push({ u: u, n: note || '', w: 3 });
         o[k] = l;
         mbSave(o);
         return 1;
@@ -6453,7 +6494,18 @@ class DriveAPIManager {
         if (!el || !el.checked || over || editing) return 0;
         var l = mbList(P);
         if (!l.length) return 0;
-        var m = u2m(l[(Math.random() * l.length) | 0].u),
+        var tot = 0,
+          pick = 0,
+          x;
+        l.forEach(function (e) {
+          tot += e.w || 3;
+        });
+        x = Math.random() * tot;
+        for (pick = 0; pick < l.length - 1; pick++) {
+          x -= l[pick].w || 3;
+          if (x < 0) break;
+        }
+        var m = u2m(l[pick].u),
           n0 = hist.length;
         if (legal(P).indexOf(m) < 0) return 0;
         bkNote = '自分用定跡';
@@ -6584,9 +6636,26 @@ class DriveAPIManager {
         ['usi', '手順を貼り付け', 0],
         ['sfen', '局面をコピー', 0],
         ['main', '本譜に戻す', 0],
+        ['bkon', '定跡編集モード', 0],
         ['newg', '新規対局', 0],
         ['menu', 'メニュー(設定)', 0]
       ];
+
+      var RV_BK = [
+        ['mb', '定跡の管理', 1],
+        ['regrec', 'この棋譜の手順を登録', 0],
+        ['past', '以前の対局', 1],
+        ['load', '棋譜を読み込む', 0],
+        ['usi', '手順を貼り付け', 0],
+        ['gd', 'Googleドライブ', 1],
+        ['bkoff', '定跡編集を終える', 0],
+        ['newg', '新規対局', 0],
+        ['menu', 'メニュー(設定)', 0]
+      ];
+
+      function rvToolList() {
+        return bkEd ? RV_BK : RV_TOOLS;
+      }
 
       function rvTools(sec) {
         if (!rv) toStudy();
@@ -6607,14 +6676,14 @@ class DriveAPIManager {
           i,
           ttl = '研究ツール';
         if (!o || o.hidden) return;
-        RV_TOOLS.forEach(function (b) {
+        rvToolList().forEach(function (b) {
           if (b[0] === rvSec) ttl = b[1];
         });
         var head = '<div class="it"><button data-t="back">' + (rvSec ? '← 戻る' : '閉じる') + '</button><b style="flex:1">' + ttl + '</b><span id="rvs" style="font-size:12px;color:#fc6"></span></div>';
         if (!rvSec) {
           o.innerHTML =
             head + '<div class="gr">' +
-            RV_TOOLS.map(function (b) {
+            rvToolList().map(function (b) {
               return '<button data-t="' + b[0] + '">' + b[1] + '</button>';
             }).join('') +
             '</div><div style="font-size:12px;color:#aaa">' + rvLog.slice(-4).join('<br>') + '</div>';
@@ -6679,10 +6748,11 @@ class DriveAPIManager {
             try {
               tx = (P.side ? '△' : '▲') + mvT(u2m(e.u), 0, 1);
             } catch (er) {}
-            h += '<div class="it"><span>' + tx + (e.n ? '  ' + e.n : '') + '</span><button data-t="mbplay" data-i="' + k + '">指す</button><button data-t="mbnote" data-i="' + k + '">メモ</button><button data-t="mbdel" data-i="' + k + '">削除</button></div>';
+            h += '<div class="it"><span>' + tx + (e.n ? '  ' + e.n : '') + '</span><button data-t="mbw" data-i="' + k + '">重み' + (e.w || 3) + '</button><button data-t="mbplay" data-i="' + k + '">指す</button><button data-t="mbnote" data-i="' + k + '">メモ</button><button data-t="mbdel" data-i="' + k + '">削除</button></div>';
           });
           if (!l.length) h += '<div style="color:#aaa">なし</div>';
           h += '<div class="gr"><button data-t="mbadd">直前の手を登録</button><button data-t="mbbest">候補1位を登録</button><button data-t="mbexp">書き出し</button><button data-t="mbimp">読み込み</button></div>';
+          h += mbManageHtml();
         }
         o.innerHTML = head + h;
         rvStatus();
@@ -6741,7 +6811,23 @@ class DriveAPIManager {
           if (!b || !rv) return;
           var k = +b.dataset.i,
             l = mbList(P);
-          if (b.dataset.mb === 'p') {
+          if (b.dataset.mb === 'w') {
+            mbCycle(k);
+            bkcKey = '';
+            bkcPaint();
+          } else if (b.dataset.mb === 'n') {
+            var o2 = mbLoad(),
+              k2 = mbKey(P);
+            if (o2[k2] && o2[k2][k]) {
+              var nt = prompt('メモ', o2[k2][k].n || '');
+              if (nt != null) {
+                o2[k2][k].n = nt;
+                mbSave(o2);
+                bkcKey = '';
+                bkcPaint();
+              }
+            }
+          } else if (b.dataset.mb === 'p') {
             if (l[k] && legal(P).indexOf(u2m(l[k].u)) >= 0) doMove(u2m(l[k].u));
           } else {
             var o = mbLoad(),
@@ -6755,6 +6841,13 @@ class DriveAPIManager {
               rvSection();
             }
           }
+        });
+        g('cand').addEventListener('click', function (e) {
+          var b = e.target.closest('.mbadd');
+          if (!b || !bkEd) return;
+          mbAdd(P, +b.dataset.mc, '');
+          bkcKey = '';
+          bkcPaint();
         });
         g('rvb').onclick = function (e) {
           var sv = e.target.closest('svg'),
@@ -6783,6 +6876,8 @@ class DriveAPIManager {
               rvPaint();
             }
           } else if (v === 'tool') rvTools();
+          else if (v === 'goto') rvGo(+bt.dataset.i);
+          else if (v === 'bkoff') bkSet(0);
           else if (v === 'from') openStart(clonePos(P), null, 'この局面から開始', 0, 0);
           else if (v === 'mbr') {
             mbReg = mbReg ? 0 : 1;
@@ -6823,6 +6918,47 @@ class DriveAPIManager {
               rvSection();
             } else rvClose();
           } else if (v === 'nv') rvNav(bt.dataset.a);
+          else if (v === 'bkon') bkSet(1);
+          else if (v === 'bkoff') bkSet(0);
+          else if (v === 'regrec') {
+            var rn = mbRegRecord();
+            rvLogAdd('棋譜の手順を登録しました(新規' + rn + '手)');
+            bkcKey = '';
+            bkcPaint();
+            rvSec = 'mb';
+            rvSection();
+          } else if (v === 'mbuse') {
+            g('myUse').checked = !g('myUse').checked;
+            rvSection();
+          } else if (v === 'mbsub') {
+            if (confirm('この局面と、ここから先の登録をすべて削除しますか？')) {
+              mbDelSub();
+              bkcKey = '';
+              bkcPaint();
+              rvSection();
+              rvPaint();
+            }
+          } else if (v === 'mball') {
+            if (confirm('自分用定跡をすべて削除しますか？')) {
+              mbSave({});
+              bkcKey = '';
+              bkcPaint();
+              rvSection();
+              rvPaint();
+            }
+          } else if (v === 'mbline') {
+            var ln = mbLn[i];
+            if (ln) {
+              rvClose();
+              rvLoadMoves(ln);
+              rvGo(ln.length);
+            }
+          } else if (v === 'mbw') {
+            mbCycle(i);
+            bkcKey = '';
+            bkcPaint();
+            rvSection();
+          }
           else if (v === 'newg' || v === 'menu') {
             rvClose();
             g(v === 'newg' ? 'bNew' : 'bMenu').click();
@@ -7347,7 +7483,7 @@ class DriveAPIManager {
           V.rs = cd === 'hr' ? '1' : '0';
         }
         V.card = V.p0 === 'h' && V.p1 === 'h' ? 'hh' : V.p0 === 'a' && V.p1 === 'a' ? 'aa' : V.rs === '1' ? 'hr' : V.p0 === 'h' ? 'ha' : 'ah';
-        if (V.top === 'review') V.mode = 'study';
+        if (V.top === 'review' || V.top === 'book') V.mode = 'study';
         else {
           V.mode = V.card === 'aa' ? 'aivai' : V.card === 'hh' ? 'study' : 'vs';
           V.side = V.card === 'ah' ? '1' : V.card === 'hr' ? 'r' : '0';
@@ -7377,9 +7513,9 @@ class DriveAPIManager {
           vs = V.mode === 'vs',
           av = V.mode === 'aivai',
           ai = V.mode !== 'study',
-          rvw = V.top === 'review',
+          rvw = V.top === 'review' || V.top === 'book',
           h = '<div class="box"><h3>' + (sgTitle || (sgSp ? 'この局面から開始' : '新しい対局')) + '</h3>';
-        h += '<div class="row">' + seg('top', [['play', '対戦'], ['review', '研究']]) + '</div>';
+        h += '<div class="row">' + seg('top', [['play', '対戦'], ['review', '研究'], ['book', '定跡編集']]) + '</div>';
         if (!rvw)
           h += sgLock
             ? '<div class="row"><b>あなたの手番</b><div style="font-size:16px;color:#fc6">' + (V.side === '1' ? '後手' : '先手') + '</div></div>'
@@ -7402,7 +7538,7 @@ class DriveAPIManager {
           if (V.ai === '0')
             h += '<div class="row"><b>読む深さ</b><div class="two"><div><small>' + (av ? 'AI1(先手)' : 'AI') + '</small>' + inp('D', '手') + '</div><div><small>' + (av ? 'AI2(後手)' : 'あなたの局面の解析') + '</small>' + inp('DU', '手') + '</div></div></div>';
         } else h += '<div class="row"><b>解析の深さ</b>' + inp('D', '手') + '</div>';
-        if (rvw) h += '<div class="row"><button data-k="rvfile" style="width:100%;padding:9px">棋譜ファイルを読み込む</button></div><div class="row"><b>以前の対局</b>' + pastList().map(function (e, k) {
+        if (V.top === 'review') h += '<div class="row"><button data-k="rvfile" style="width:100%;padding:9px">棋譜ファイルを読み込む</button></div><div class="row"><b>以前の対局</b>' + pastList().map(function (e, k) {
           return '<div style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:13px"><span style="flex:1">' + new Date(e.t).toLocaleString('ja-JP') + ' ' + e.n + '手 ' + (e.res || '') + '</span><button data-k="pg" data-v="' + k + '">開く</button></div>';
         }).join('') + '</div>';
         if (sgSp) h += '<div class="row"><button data-k="flat" style="width:100%;padding:9px">平手に戻す</button></div>';
@@ -7439,7 +7575,8 @@ class DriveAPIManager {
           kp = sgKeep;
         sgSp = null;
         sgKeep = 0;
-        rvNext = sgV.top === 'review' ? 1 : 0;
+        rvNext = sgV.top === 'review' || sgV.top === 'book' ? 1 : 0;
+        bkEdNext = sgV.top === 'book' ? 1 : 0;
         newGame(sp, kp);
         if (after === 'file') g('rvf').click();
         else if (after && after.indexOf('pg:') === 0) {
@@ -8251,14 +8388,148 @@ class DriveAPIManager {
           try {
             tx = (P.side ? '△' : '▲') + mvT(u2m(e.u), 0, 1);
           } catch (er) {}
-          h += '<div class="r"><span>★' + tx + (e.n ? ' ' + e.n : '') + '</span><button data-mb="p" data-i="' + k + '">指す</button><button data-mb="d" data-i="' + k + '">×</button></div>';
+          h +=
+            '<div style="display:flex;gap:4px;align-items:center;margin:2px 0"><span style="flex:1">★' + tx + (e.n ? ' ' + e.n : '') + '</span>' +
+            '<button data-mb="w" data-i="' + k + '">重み' + (e.w || 3) + '</button><button data-mb="n" data-i="' + k + '">メモ</button>' +
+            '<button data-mb="p" data-i="' + k + '">指す</button><button data-mb="d" data-i="' + k + '">×</button></div>';
         });
         return h;
+      }
+
+      function mbCycle(k) {
+        var o = mbLoad(),
+          key = mbKey(P);
+        if (o[key] && o[key][k]) {
+          o[key][k].w = ((o[key][k].w || 3) % 5) + 1;
+          mbSave(o);
+        }
+      }
+
+      function mbStats() {
+        var o = mbLoad(),
+          n = 0;
+        Object.keys(o).forEach(function (k) {
+          n += o[k].length;
+        });
+        return { pos: Object.keys(o).length, mv: n };
+      }
+
+      /* 初期局面から、登録済みの手をたどった手順(最後まで)の一覧 */
+      function mbLines() {
+        var o = mbLoad(),
+          res = [],
+          Q = newPos(),
+          onPath = {};
+        (function dfs(path) {
+          if (res.length >= 300) return;
+          var key = mbKey(Q),
+            l = o[key] || [],
+            any = 0;
+          if (path.length < 40 && !onPath[key]) {
+            onPath[key] = 1;
+            var lg = legal(Q);
+            l.forEach(function (e) {
+              if (res.length >= 300) return;
+              var m = u2m(e.u);
+              if (lg.indexOf(m) < 0) return;
+              any = 1;
+              var cap = make(Q, m);
+              path.push(m);
+              dfs(path);
+              path.pop();
+              undo(Q, m, cap);
+            });
+            onPath[key] = 0;
+          }
+          if (!any && path.length) res.push(path.slice());
+        })([]);
+        return res;
+      }
+
+      function lineTxt(moves) {
+        var sv = P,
+          svH = hist,
+          out = [];
+        P = newPos();
+        hist = [];
+        try {
+          moves.forEach(function (m) {
+            out.push((P.side ? '△' : '▲') + mvT(m, 0, 1));
+            make(P, m);
+            hist.push({ m: m });
+          });
+        } catch (e) {
+        } finally {
+          P = sv;
+          hist = svH;
+        }
+        return out.join(' ');
+      }
+
+      /* いまの局面と、そこから先の登録をすべて消す */
+      function mbDelSub() {
+        var o = mbLoad(),
+          Q = clonePos(P),
+          seen = {};
+        (function dfs(d) {
+          var key = mbKey(Q);
+          if (seen[key] || d > 60) return;
+          seen[key] = 1;
+          var lg = legal(Q);
+          (o[key] || []).forEach(function (e) {
+            var m = u2m(e.u);
+            if (lg.indexOf(m) < 0) return;
+            var cap = make(Q, m);
+            dfs(d + 1);
+            undo(Q, m, cap);
+          });
+          delete o[key];
+        })(0);
+        mbSave(o);
+      }
+
+      /* いまの棋譜の手順を、すべて定跡に登録 */
+      function mbRegRecord() {
+        var Q = clonePos(startP),
+          n = 0;
+        fullRec().forEach(function (h) {
+          if (mbAdd(Q, h.m, '')) n++;
+          make(Q, h.m);
+        });
+        return n;
+      }
+
+      function mbManageHtml() {
+        var s = mbStats(),
+          h = '<div style="margin-top:6px">登録: ' + s.pos + '局面 / ' + s.mv + '手</div>';
+        h += '<div class="gr"><button data-t="mbuse">AIが使う: ' + (g('myUse').checked ? 'ON' : 'OFF') + '</button><button data-t="mbsub">この局面以降を削除</button><button data-t="mball">すべて削除</button></div>';
+        mbLn = mbLines();
+        h += '<div style="margin-top:6px"><b>登録済みの手順(' + mbLn.length + '本)</b></div>';
+        mbLn.forEach(function (mv, i) {
+          h += '<div class="it"><span>' + (i + 1) + '. ' + lineTxt(mv) + '</span><button data-t="mbline" data-i="' + i + '">開く</button></div>';
+        });
+        if (!mbLn.length) h += '<div style="color:#aaa">なし</div>';
+        return h;
+      }
+
+      function bkSet(on) {
+        bkEd = on ? 1 : 0;
+        mbReg = on ? 1 : 0;
+        bkcKey = '';
+        if (!g('rvt').hidden) rvClose();
+        rvPaint();
+        bkcPaint();
+        if (on) next();
       }
 
       function bkcPaint() {
         var el = g('bkc'),
           mbh = mbHtml();
+        if (bkEd) {
+          el.hidden = false;
+          el.innerHTML = mbh;
+          return;
+        }
         if (!BKA) {
           if (mbh) {
             el.hidden = false;
