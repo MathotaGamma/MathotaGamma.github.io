@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v67
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v68
       ============================================================
 
       【概要】
@@ -522,7 +522,13 @@
         flex: 1;
         min-width: 0;
         overflow-x: auto;
-        overflow-y: hidden;
+        overflow-y: auto;
+      }
+      #btns[hidden] {
+        display: none;
+      }
+      body.rv #info {
+        min-height: 150px;
       }
       /* 幅がせまいときは、定跡を評価値の下に置く(評価値が隠れないように) */
       @container (max-width: 560px) {
@@ -4566,7 +4572,7 @@ class DriveAPIManager {
         app.style.setProperty('--pw', pw + 'px');
         var bh = g('btns').offsetHeight + (g('tac').hidden ? 0 : g('tac').offsetHeight + 4);
         bh += g('rvb').hidden ? 0 : g('rvb').offsetHeight + 4;
-        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, g('ed').offsetHeight + 8) : rv ? (g('rvt').hidden ? 120 : 170) : 48) + 12 + 4;
+        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, g('ed').offsetHeight + 8) : rv ? (g('rvt').hidden ? 160 : 170) : 48) + 12 + 4;
         var cP = Math.min((inW - 4) / 9, (inH - fixedH) / 10.7);
         var cL = Math.min((inW - 240) / 9, (inH - 8) / 10.7);
         var land = cL > cP * 1.08;
@@ -6108,7 +6114,7 @@ class DriveAPIManager {
         var a = g('rvs'),
           b = g('rvst');
         if (a) a.textContent = rvBatch ? rvBatchTxt : '';
-        if (b) b.textContent = rvBatch ? rvBatchTxt : '';
+        if (b) b.textContent = rvBatch ? rvBatchTxt : hist.length + '/' + (hist.length + fut.length) + '手';
       }
 
       function rvClose() {
@@ -6183,35 +6189,36 @@ class DriveAPIManager {
         return h || '<div style="color:#aaa">保存された対局はありません</div>';
       }
 
+      function rvStore() {
+        if (!rv || !curAn || curAn.ev == null || rvBatch) return;
+        var e = curAn.ev * (P.side ? -1 : 1),
+          rec = fullRec();
+        if (hist.length < rec.length) rec[hist.length].ev = e;
+        else rvEndEv = e;
+        rvPaint();
+      }
+
       function rvPaint() {
-        var el = g('rvb');
-        if (!rv || mode !== 'study' || editing || rvToolOpen) {
+        var el = g('rvb'),
+          on = rv && mode === 'study';
+        g('btns').hidden = on && !editing;
+        document.body.classList.toggle('rv', on);
+        if (!on || editing || rvToolOpen) {
           if (!el.hidden) {
             el.hidden = true;
             layoutSoon();
           }
           return;
         }
-        var w = Math.min(window.innerWidth - 8, 560),
-          n = hist.length + fut.length,
-          l = mbList(P),
-          chips = '';
-        l.forEach(function (e, k) {
-          var tx = e.u;
-          try {
-            tx = (P.side ? '△' : '▲') + mvT(u2m(e.u), 0, 1);
-          } catch (er) {}
-          chips += '<button class="chip" data-r="mbp" data-i="' + k + '">★' + tx + (e.n ? ' ' + e.n : '') + '</button><button class="chip" data-r="mbd" data-i="' + k + '">×</button>';
-        });
+        var w = Math.max(240, Math.min(window.innerWidth - 8, 560)),
+          n = hist.length + fut.length;
         el.innerHTML =
-          '<div>' + evSvg(w, 70) + '</div><div class="rr"><button data-r="first">⏮</button><button data-r="prev">◀</button>' +
-          '<span style="font-size:13px;color:#ccc">' + hist.length + '/' + n + '</span>' +
-          '<button data-r="next">▶</button><button data-r="last">⏭</button>' +
-          '<button data-r="auto">' + (rvAuto ? '■' : '自動') + '</button><button data-r="undo">待った</button>' +
-          '<button data-r="mbr"' + (mbReg ? ' style="background:#4a8;color:#fff"' : '') + '>定跡登録' + (mbReg ? 'ON' : 'OFF') + '</button>' +
-          '<button data-r="tool">ツール</button><span id="rvst" style="font-size:12px;color:#fc6">' + (rvBatch ? rvBatchTxt : '') + '</span></div>' +
-          (chips ? '<div class="rr">' + chips + '</div>' : '');
+          '<div>' + evSvg(w, 64) + '</div><div class="rr"><button data-r="prev">◀ 一手戻る</button><button data-r="next">一手進む ▶</button>' +
+          '<button data-r="tool">ツール</button><button data-r="from">この局面から開始</button>' +
+          '<span id="rvst" style="font-size:12px;color:#fc6">' + (rvBatch ? rvBatchTxt : hist.length + '/' + n + '手') + '</span></div>';
         el.hidden = false;
+        bkcKey = '';
+        bkcPaint();
         layoutSoon();
       }
 
@@ -6576,7 +6583,9 @@ class DriveAPIManager {
         ['load', '棋譜を読み込む', 0],
         ['usi', '手順を貼り付け', 0],
         ['sfen', '局面をコピー', 0],
-        ['main', '本譜に戻す', 0]
+        ['main', '本譜に戻す', 0],
+        ['newg', '新規対局', 0],
+        ['menu', 'メニュー(設定)', 0]
       ];
 
       function rvTools(sec) {
@@ -6616,7 +6625,7 @@ class DriveAPIManager {
           var w = Math.max(240, (g('rvt').clientWidth || window.innerWidth) - 12);
           h =
             '<div style="font-size:12px;color:#aaa">先手から見た評価値。タップでその手へ移動</div>' + evSvg(w, Math.round(Math.min(w * 0.5, 230))) +
-            '<div class="gr"><button data-t="nv" data-a="first">⏮</button><button data-t="nv" data-a="prev">◀</button><button data-t="nv" data-a="next">▶</button><button data-t="nv" data-a="last">⏭</button><button data-t="nv" data-a="auto">' + (rvAuto ? '■' : '自動') + '</button><button data-t="nv" data-a="undo">待った</button></div>' +
+            '<div class="gr"><button data-t="nv" data-a="first">最初へ</button><button data-t="nv" data-a="prev">一手戻る</button><button data-t="nv" data-a="next">一手進む</button><button data-t="nv" data-a="last">最後へ</button><button data-t="nv" data-a="auto">' + (rvAuto ? '再生を止める' : '1秒ごとに再生') + '</button><button data-t="nv" data-a="undo">待った(以降を消す)</button></div>' +
             '<div style="font-size:13px;color:#ccc">' + hist.length + ' / ' + (hist.length + fut.length) + '手目</div>';
         } else if (rvSec === 'batch') {
           h = '<div style="font-size:12px;color:#aaa">' + rvLog.slice(-6).join('<br>') + '</div>';
@@ -6664,7 +6673,7 @@ class DriveAPIManager {
           });
         } else if (rvSec === 'mb') {
           var l = mbList(P);
-          h = '<div>この局面の自分用定跡(盤で指すだけで登録するには、盤の下の「定跡登録」をONに)</div>';
+          h = '<div class="gr"><button data-t="mbreg"' + (mbReg ? ' style="background:#4a8;color:#fff"' : '') + '>盤で指して登録: ' + (mbReg ? 'ON' : 'OFF') + '</button></div><div>この局面の自分用定跡</div>';
           l.forEach(function (e, k) {
             var tx = e.u;
             try {
@@ -6727,6 +6736,26 @@ class DriveAPIManager {
         g('menu').addEventListener('click', function (e) {
           if (e.target.id === 'bRvT') rvTools();
         });
+        g('bkc').addEventListener('click', function (e) {
+          var b = e.target.closest('[data-mb]');
+          if (!b || !rv) return;
+          var k = +b.dataset.i,
+            l = mbList(P);
+          if (b.dataset.mb === 'p') {
+            if (l[k] && legal(P).indexOf(u2m(l[k].u)) >= 0) doMove(u2m(l[k].u));
+          } else {
+            var o = mbLoad(),
+              kk = mbKey(P);
+            if (o[kk]) {
+              o[kk].splice(k, 1);
+              if (!o[kk].length) delete o[kk];
+              mbSave(o);
+              bkcKey = '';
+              bkcPaint();
+              rvSection();
+            }
+          }
+        });
         g('rvb').onclick = function (e) {
           var sv = e.target.closest('svg'),
             bt = e.target.closest('button');
@@ -6754,6 +6783,7 @@ class DriveAPIManager {
               rvPaint();
             }
           } else if (v === 'tool') rvTools();
+          else if (v === 'from') openStart(clonePos(P), null, 'この局面から開始', 0, 0);
           else if (v === 'mbr') {
             mbReg = mbReg ? 0 : 1;
             rvPaint();
@@ -6793,6 +6823,14 @@ class DriveAPIManager {
               rvSection();
             } else rvClose();
           } else if (v === 'nv') rvNav(bt.dataset.a);
+          else if (v === 'newg' || v === 'menu') {
+            rvClose();
+            g(v === 'newg' ? 'bNew' : 'bMenu').click();
+          } else if (v === 'mbreg') {
+            mbReg = mbReg ? 0 : 1;
+            rvSection();
+            rvPaint();
+          }
           else if (v === 'bm_d' || v === 'bm_t') {
             rvOpt.m = v === 'bm_d' ? 'd' : 't';
             rvSection();
@@ -7979,6 +8017,7 @@ class DriveAPIManager {
         }
         yoPaint(r, 1);
         if (!r.play) {
+          rvStore();
           yoScanStart(r, function () {
             passRun(r);
           });
@@ -8202,15 +8241,34 @@ class DriveAPIManager {
         bkcKey = '',
         bkOff = -1;
 
+      function mbHtml() {
+        if (!rv) return '';
+        var l = mbList(P),
+          h = '<div class="bkh">自分用定跡' + (mbReg ? ' <small style="color:#8f8">登録ON</small>' : '') + '</div>';
+        if (!l.length) return h + '<div style="color:#aaa">なし</div>';
+        l.forEach(function (e, k) {
+          var tx = e.u;
+          try {
+            tx = (P.side ? '△' : '▲') + mvT(u2m(e.u), 0, 1);
+          } catch (er) {}
+          h += '<div class="r"><span>★' + tx + (e.n ? ' ' + e.n : '') + '</span><button data-mb="p" data-i="' + k + '">指す</button><button data-mb="d" data-i="' + k + '">×</button></div>';
+        });
+        return h;
+      }
+
       function bkcPaint() {
-        var el = g('bkc');
+        var el = g('bkc'),
+          mbh = mbHtml();
         if (!BKA) {
-          el.hidden = true;
+          if (mbh) {
+            el.hidden = false;
+            el.innerHTML = mbh;
+          } else el.hidden = true;
           return;
         }
         el.hidden = false;
         var on = bkLS('shogiBkUse', '1') === '1',
-          key = hashP(P) + '|' + bkSort + '|' + hist.length + '|' + BKA.id + '|' + on + '|' + bkWho() + human + mode;
+          key = hashP(P) + '|' + bkSort + '|' + hist.length + '|' + BKA.id + '|' + on + '|' + bkWho() + human + mode + '|' + mbh;
         if (key === bkcKey) return;
         bkcKey = key;
         var ls = bkMoves().slice(),
@@ -8269,7 +8327,7 @@ class DriveAPIManager {
           h += '<div>定跡を行うのは ' + seg(who === 'ai' ? 'wa' : 'wm', [['wm', '自分'], ['wa', 'AI']]) + '</div>' +
             '<div class="bkn" style="color:#fc6">' + (who === 'ai' ? 'AIは' + (1 - human ? '後手' : '先手') : '自分は' + (human ? '後手' : '先手')) + 'なので、' + (dsd ? '後手' : '先手') + 'の定跡を使用中</div>';
         } else if (tagged) h += '<div class="bkn">' + (aiAI ? 'AI vs AI' : '研究') + ': 先手・後手の定跡を合わせて使用</div>';
-        el.innerHTML = h + '</div>';
+        el.innerHTML = mbh + h + '</div>';
       }
 
       /* AIの手番で定跡の手があれば、それを指す(指したら true) */
