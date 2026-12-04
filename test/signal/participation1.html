@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>参加者1</title>
+  </head>
+  <body>
+    <h1>参加者1</h1>
+    <input id="room" placeholder="ルームID" />
+    <button id="join">参加</button>
+    <div id="log"></div>
+    <input id="text" placeholder="メッセージ" />
+    <button id="send">送信</button>
+
+    <script>
+      const HOST = "YOUR_HOST"; // 例: xxxx.onrender.com（ローカルなら localhost:8000）
+      const NAME = "参加者1";
+      const SECURE = !HOST.startsWith("localhost");
+      const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+      const peers = {}; // peerId -> { pc, channel }
+      let ws = null;
+      let myId = null;
+
+      const log = (text) => {
+        const div = document.createElement("div");
+        div.textContent = text;
+        document.getElementById("log").appendChild(div);
+      };
+
+      const sendTo = (to, data) => ws.send(JSON.stringify({ from: myId, to, ...data }));
+
+      function setupChannel(peerId, channel) {
+        peers[peerId].channel = channel;
+        channel.onopen = () => log(`${peerId} と接続しました`);
+        channel.onmessage = (e) => log(e.data);
+      }
+
+      function createPeer(peerId) {
+        const pc = new RTCPeerConnection(ICE);
+        peers[peerId] = { pc, channel: null };
+        pc.onicecandidate = (e) => {
+          if (e.candidate) sendTo(peerId, { kind: "ice", candidate: e.candidate });
+        };
+        pc.ondatachannel = (e) => setupChannel(peerId, e.channel);
+        return pc;
+      }
+
+      async function start(room) {
+        await fetch(`${SECURE ? "https" : "http"}://${HOST}/health`).catch(() => {});
+        ws = new WebSocket(`${SECURE ? "wss" : "ws"}://${HOST}/ws/mesh/${encodeURIComponent(room)}`);
+        ws.onmessage = async (event) => {
+          const msg = JSON.parse(event.data);
+
+          if (msg.type === "join") {
+            myId = msg.id;
+            log(`ルーム「${room}」に入室しました`);
+          } else if (msg.type === "new_peer") {
+            const pc = createPeer(msg.id);
+            setupChannel(msg.id, pc.createDataChannel("chat"));
+            await pc.setLocalDescription(await pc.createOffer());
+            sendTo(msg.id, { kind: "offer", sdp: pc.localDescription });
+          } else if (msg.type === "leave") {
+            peers[msg.id]?.pc.close();
+            delete peers[msg.id];
+            log(`${msg.id} が退室しました`);
+          } else if (msg.type === "error") {
+            log(`エラー: ${msg.message}`);
+          } else if (msg.to === myId) {
+            if (msg.kind === "offer") {
+              const pc = createPeer(msg.from);
+              await pc.setRemoteDescription(msg.sdp);
+              await pc.setLocalDescription(await pc.createAnswer());
+              sendTo(msg.from, { kind: "answer", sdp: pc.localDescription });
+            } else if (msg.kind === "answer") {
+              await peers[msg.from].pc.setRemoteDescription(msg.sdp);
+            } else if (msg.kind === "ice") {
+              await peers[msg.from]?.pc.addIceCandidate(msg.candidate);
+            }
+          }
+        };
+      }
+
+      document.getElementById("send").onclick = () => {
+        const input = document.getElementById("text");
+        const text = `${NAME}: ${input.value}`;
+        for (const { channel } of Object.values(peers)) {
+          if (channel?.readyState === "open") channel.send(text);
+        }
+        log(text);
+        input.value = "";
+      };
+
+      document.getElementById("join").onclick = () => {
+        const room = document.getElementById("room").value.trim();
+        if (room) start(room);
+      };
+    </script>
+  </body>
+</html>
