@@ -7,10 +7,11 @@
   </head>
   <body>
     <h1>ルーム</h1>
-    <input id="room" placeholder="ルームID" />
-    <button id="join">参加</button>
+    <input id="room" placeholder="ルーム名（開く時は空欄で自動）" />
     <button id="open">ルームを開く</button>
-    <p>現在のルーム: <b id="current">-</b> / ホスト: <b id="host">-</b></p>
+    <button id="join">参加</button>
+    <button id="leave">退室</button>
+    <p>自分: <b id="me">-</b> / 現在のルーム: <b id="current">-</b> / ホスト: <b id="host">-</b></p>
     <div id="log"></div>
     <input id="text" placeholder="メッセージ" />
     <button id="send">送信</button>
@@ -20,13 +21,14 @@
       const SECURE = !HOST.startsWith("localhost");
       const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 
-      const peers = {}; // cid -> { pc, channel }
       const cid = Math.random().toString(36).slice(2, 10); // このページ固有のID。サーバー上の参加者IDにもなる
-      let ws = null;
+      const peers = {}; // cid -> { pc, channel }
+      let ws = null; // 入室済みの接続
       let myId = null;
       let hostId = null;
 
       const $ = (id) => document.getElementById(id);
+      $("me").textContent = cid;
 
       const log = (text) => {
         const div = document.createElement("div");
@@ -39,6 +41,15 @@
 
       function showHost() {
         $("host").textContent = hostId ? labelOf(hostId) : "-";
+      }
+
+      function resetState() {
+        for (const { pc } of Object.values(peers)) pc.close();
+        for (const key of Object.keys(peers)) delete peers[key];
+        myId = null;
+        hostId = null;
+        $("current").textContent = "-";
+        $("host").textContent = "-";
       }
 
       const sendTo = (to, data) => ws.send(JSON.stringify({ from: myId, to, ...data }));
@@ -59,21 +70,40 @@
         return pc;
       }
 
-      async function start(room) {
-        $("current").textContent = room;
+      // mode: "open"=新規作成のみ / "join"=既存ルームへの参加のみ
+      async function start(room, mode) {
         await fetch(`${SECURE ? "https" : "http"}://${HOST}/health`).catch(() => {});
-        ws = new WebSocket(`${SECURE ? "wss" : "ws"}://${HOST}/ws/mesh/${encodeURIComponent(room)}?cid=${cid}`);
-        ws.onmessage = async (event) => {
+        const sock = new WebSocket(
+          `${SECURE ? "wss" : "ws"}://${HOST}/ws/mesh/${encodeURIComponent(room)}?cid=${cid}&mode=${mode}`
+        );
+
+        sock.onmessage = async (event) => {
           const msg = JSON.parse(event.data);
 
+          // 入室成功: 前のルームの状態を捨てて、この接続に切り替える
           if (msg.type === "join") {
-            // 入り直したときは、前の接続の状態を捨てる
-            for (const { pc } of Object.values(peers)) pc.close();
-            for (const key of Object.keys(peers)) delete peers[key];
+            resetState();
+            ws = sock;
             myId = msg.id;
             hostId = msg.host;
+            $("current").textContent = msg.room;
             showHost();
-            log(`ルーム「${room}」に入室しました${hostId === myId ? "（あなたがホストです）" : ""}`);
+            log(`ルーム「${msg.room}」に入室しました${hostId === myId ? "（あなたがホストです）" : ""}`);
+            return;
+          }
+
+          // 失敗（満員・作成済み・存在しない）。いまのルームには影響しない
+          if (msg.type === "error") {
+            log(`エラー: ${msg.message}`);
+            return;
+          }
+
+          if (sock !== ws) return;
+
+          if (msg.type === "left") {
+            log(msg.reason === "moved" ? `別のルームに移動したため「${msg.room}」から退室しました` : `「${msg.room}」から退室しました`);
+            resetState();
+            ws = null;
           } else if (msg.type === "new_peer") {
             const pc = createPeer(msg.id);
             setupChannel(msg.id, pc.createDataChannel("chat"));
@@ -88,8 +118,6 @@
             hostId = msg.id;
             showHost();
             log(`ホストが交代しました: ${before} → ${labelOf(hostId)}${hostId === myId ? "（あなたが新しいホストです）" : ""}`);
-          } else if (msg.type === "error") {
-            log(`エラー: ${msg.message}`);
           } else if (msg.to === myId) {
             if (msg.kind === "offer") {
               const pc = createPeer(msg.from);
@@ -103,20 +131,39 @@
             }
           }
         };
+
+        sock.onclose = () => {
+          if (sock !== ws) return;
+          log("サーバーとの接続が切れました");
+          resetState();
+          ws = null;
+        };
       }
+
+      $("open").onclick = () => {
+        const room = $("room").value.trim() || Math.random().toString(36).slice(2, 8);
+        $("room").value = room;
+        start(room, "open");
+      };
 
       $("join").onclick = () => {
         const room = $("room").value.trim();
-        if (room) start(room);
+        if (room) start(room, "join");
       };
 
-      $("open").onclick = () => {
-        const room = Math.random().toString(36).slice(2, 8);
-        $("room").value = room;
-        start(room);
+      $("leave").onclick = () => {
+        if (!ws) {
+          log("ルームに入っていません");
+          return;
+        }
+        ws.send(JSON.stringify({ type: "leave" })); // 退室シグナル。サーバーから left が返る
       };
 
       $("send").onclick = () => {
+        if (!ws) {
+          log("ルームに入っていません");
+          return;
+        }
         const text = `${cid}: ${$("text").value}`;
         for (const { channel } of Object.values(peers)) {
           if (channel?.readyState === "open") channel.send(text);
