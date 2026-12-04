@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ルーム（開設・参加）</title>
+  </head>
+  <body>
+    <h1>ルーム</h1>
+    <input id="name" placeholder="名前" />
+    <input id="room" placeholder="ルームID" />
+    <button id="join">参加</button>
+    <button id="open">ルームを開く</button>
+    <p>現在のルーム: <b id="current">-</b> / ホスト: <b id="host">-</b></p>
+    <div id="log"></div>
+    <input id="text" placeholder="メッセージ" />
+    <button id="send">送信</button>
+
+    <script>
+      const HOST = "signaling-server-dman.onrender.com"; // ローカルなら localhost:8000
+      const SECURE = !HOST.startsWith("localhost");
+      const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+      const peers = {}; // peerId -> { pc, channel, label }
+      const cid = Math.random().toString(36).slice(2); // このページ固有のID（重複参加の判定用）
+      let ws = null;
+      let myId = null;
+      let hostId = null;
+      let counter = 0;
+
+      const $ = (id) => document.getElementById(id);
+      const myName = () => $("name").value.trim() || "自分";
+
+      const log = (text) => {
+        const div = document.createElement("div");
+        div.textContent = text;
+        $("log").appendChild(div);
+      };
+
+      // IDは画面に出さず、入室順の表示名で扱う
+      const labelOf = (id) => (id === myId ? "自分" : peers[id]?.label ?? "不明");
+
+      function showHost() {
+        $("host").textContent = hostId ? labelOf(hostId) : "-";
+      }
+
+      const sendTo = (to, data) => ws.send(JSON.stringify({ from: myId, to, ...data }));
+
+      function addPeer(peerId, pc) {
+        counter += 1;
+        peers[peerId] = { pc, channel: null, label: `参加者${counter}` };
+      }
+
+      function setupChannel(peerId, channel) {
+        peers[peerId].channel = channel;
+        channel.onopen = () => log(`${labelOf(peerId)} と接続しました`);
+        channel.onmessage = (e) => log(e.data);
+      }
+
+      function createPeer(peerId) {
+        const pc = new RTCPeerConnection(ICE);
+        addPeer(peerId, pc);
+        pc.onicecandidate = (e) => {
+          if (e.candidate) sendTo(peerId, { kind: "ice", candidate: e.candidate });
+        };
+        pc.ondatachannel = (e) => setupChannel(peerId, e.channel);
+        return pc;
+      }
+
+      async function start(room) {
+        $("current").textContent = room;
+        await fetch(`${SECURE ? "https" : "http"}://${HOST}/health`).catch(() => {});
+        ws = new WebSocket(`${SECURE ? "wss" : "ws"}://${HOST}/ws/mesh/${encodeURIComponent(room)}?cid=${cid}`);
+        ws.onmessage = async (event) => {
+          const msg = JSON.parse(event.data);
+
+          if (msg.type === "join") {
+            // 入り直したときは、前の接続の状態を捨てる
+            for (const { pc } of Object.values(peers)) pc.close();
+            for (const key of Object.keys(peers)) delete peers[key];
+            counter = 0;
+            myId = msg.id;
+            hostId = msg.host;
+            showHost();
+            log(`ルーム「${room}」に入室しました${hostId === myId ? "（あなたがホストです）" : ""}`);
+          } else if (msg.type === "new_peer") {
+            const pc = createPeer(msg.id);
+            setupChannel(msg.id, pc.createDataChannel("chat"));
+            await pc.setLocalDescription(await pc.createOffer());
+            sendTo(msg.id, { kind: "offer", sdp: pc.localDescription });
+          } else if (msg.type === "leave") {
+            log(`${labelOf(msg.id)} が退室しました`);
+            peers[msg.id]?.pc.close();
+            delete peers[msg.id];
+          } else if (msg.type === "host") {
+            const before = labelOf(msg.previous);
+            hostId = msg.id;
+            showHost();
+            log(`ホストが交代しました: ${before} → ${labelOf(hostId)}${hostId === myId ? "（あなたが新しいホストです）" : ""}`);
+          } else if (msg.type === "error") {
+            log(`エラー: ${msg.message}`);
+          } else if (msg.to === myId) {
+            if (msg.kind === "offer") {
+              const pc = createPeer(msg.from);
+              await pc.setRemoteDescription(msg.sdp);
+              await pc.setLocalDescription(await pc.createAnswer());
+              sendTo(msg.from, { kind: "answer", sdp: pc.localDescription });
+            } else if (msg.kind === "answer") {
+              await peers[msg.from].pc.setRemoteDescription(msg.sdp);
+            } else if (msg.kind === "ice") {
+              await peers[msg.from]?.pc.addIceCandidate(msg.candidate);
+            }
+          }
+        };
+      }
+
+      $("join").onclick = () => {
+        const room = $("room").value.trim();
+        if (room) start(room);
+      };
+
+      $("open").onclick = () => {
+        const room = Math.random().toString(36).slice(2, 8);
+        $("room").value = room;
+        start(room);
+      };
+
+      $("send").onclick = () => {
+        const text = `${myName()}: ${$("text").value}`;
+        for (const { channel } of Object.values(peers)) {
+          if (channel?.readyState === "open") channel.send(text);
+        }
+        log(text);
+        $("text").value = "";
+      };
+    </script>
+  </body>
+</html>
