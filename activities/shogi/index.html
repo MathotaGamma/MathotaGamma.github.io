@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v69
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v70
       ============================================================
 
       【概要】
@@ -4590,7 +4590,12 @@ class DriveAPIManager {
         app.style.setProperty('--pw', pw + 'px');
         var bh = g('btns').offsetHeight + (g('tac').hidden ? 0 : g('tac').offsetHeight + 4);
         bh += g('rvb').hidden ? 0 : g('rvb').offsetHeight + 4;
-        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, g('ed').offsetHeight + 8) : rv ? (g('rvt').hidden ? 160 : 170) : 48) + 12 + 4;
+        var edH = 0;
+        if (edOn)
+          Array.prototype.forEach.call(g('ed').children, function (ch) {
+            edH += ch.offsetHeight + 4;
+          });
+        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, Math.min(edH + 8, inH * 0.4)) : rv ? (g('rvt').hidden ? 160 : 170) : 48) + 12 + 4;
         var cP = Math.min((inW - 4) / 9, (inH - fixedH) / 10.7);
         var cL = Math.min((inW - 240) / 9, (inH - 8) / 10.7);
         var land = cL > cP * 1.08;
@@ -5577,37 +5582,35 @@ class DriveAPIManager {
 
       function rankInfo(m) {
         if (!curAn) return '';
-        var all = curAn.list,
-          ix = -1,
+        var all = null,
+          k,
           i,
-          best,
-          sc;
-        for (i = 0; i < all.length; i++)
-          if (all[i].m === m) {
+          a,
+          md = 0,
+          srt,
+          ix = -1;
+        [curAn.list, curAn.all].forEach(function (L) {
+          if (all || !L) return;
+          for (i = 0; i < L.length; i++)
+            if (L[i].m === m) {
+              all = L;
+              break;
+            }
+        });
+        if (!all) return curAn.worst && curAn.worst.m === m ? '最悪手' : '';
+        all.forEach(function (x) {
+          md = Math.max(md, x.d);
+        });
+        /* 候補リストと同じ並び(詰みを上、詰まされを下、深さが浅い手は下)での順位 */
+        srt = all.slice().sort(cmpCand(md));
+        for (i = 0; i < srt.length; i++)
+          if (srt[i].m === m) {
             ix = i;
             break;
           }
-        if (ix < 0 && curAn.all) {
-          all = curAn.all;
-          for (i = 0; i < all.length; i++)
-            if (all[i].m === m) {
-              ix = i;
-              break;
-            }
-        }
-        if (ix < 0 && curAn.worst && curAn.worst.m === m) return '最悪手';
         if (ix < 0) return '';
-        /* 同じ深さで読めた候補どうしで比べる(浅い深さの古い値と比べない) */
-        var dd = all[ix].d,
-          rk = 1;
-        sc = all[ix].s;
-        best = sc;
-        for (i = 0; i < all.length; i++)
-          if (all[i].d === dd) {
-            if (mateK(all[i].s) > mateK(sc) || (mateK(all[i].s) === mateK(sc) && all[i].s > sc)) rk++;
-            if (mateK(all[i].s) > mateK(best) || (mateK(all[i].s) === mateK(best) && all[i].s > best)) best = all[i].s;
-          }
-        return rk + '位' + (diffTxt(sc, best) ? ' 最善比 ' + diffTxt(sc, best) : '');
+        var dtx = diffTxt(srt[ix].s, srt[0].s);
+        return ix + 1 + '位' + (dtx ? ' 最善比 ' + dtx + (srt[ix].s > srt[0].s && mateK(srt[ix].s) === 1 ? '(読み浅)' : '') : '');
       }
 
       /* 指した手が候補(上位5手)に無いとき、その手だけをやねうら王で短時間評価して、順位と最善比を出す */
