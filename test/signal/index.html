@@ -7,7 +7,6 @@
   </head>
   <body>
     <h1>ルーム</h1>
-    <input id="name" placeholder="名前" />
     <input id="room" placeholder="ルームID" />
     <button id="join">参加</button>
     <button id="open">ルームを開く</button>
@@ -21,15 +20,13 @@
       const SECURE = !HOST.startsWith("localhost");
       const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
 
-      const peers = {}; // peerId -> { pc, channel, label }
-      const cid = Math.random().toString(36).slice(2); // このページ固有のID（重複参加の判定用）
+      const peers = {}; // cid -> { pc, channel }
+      const cid = Math.random().toString(36).slice(2, 10); // このページ固有のID。サーバー上の参加者IDにもなる
       let ws = null;
       let myId = null;
       let hostId = null;
-      let counter = 0;
 
       const $ = (id) => document.getElementById(id);
-      const myName = () => $("name").value.trim() || "自分";
 
       const log = (text) => {
         const div = document.createElement("div");
@@ -37,19 +34,14 @@
         $("log").appendChild(div);
       };
 
-      // IDは画面に出さず、入室順の表示名で扱う
-      const labelOf = (id) => (id === myId ? "自分" : peers[id]?.label ?? "不明");
+      // 参加者は cid で管理・表示する
+      const labelOf = (id) => (id === myId ? `${id}（自分）` : id);
 
       function showHost() {
         $("host").textContent = hostId ? labelOf(hostId) : "-";
       }
 
       const sendTo = (to, data) => ws.send(JSON.stringify({ from: myId, to, ...data }));
-
-      function addPeer(peerId, pc) {
-        counter += 1;
-        peers[peerId] = { pc, channel: null, label: `参加者${counter}` };
-      }
 
       function setupChannel(peerId, channel) {
         peers[peerId].channel = channel;
@@ -59,7 +51,7 @@
 
       function createPeer(peerId) {
         const pc = new RTCPeerConnection(ICE);
-        addPeer(peerId, pc);
+        peers[peerId] = { pc, channel: null };
         pc.onicecandidate = (e) => {
           if (e.candidate) sendTo(peerId, { kind: "ice", candidate: e.candidate });
         };
@@ -78,7 +70,6 @@
             // 入り直したときは、前の接続の状態を捨てる
             for (const { pc } of Object.values(peers)) pc.close();
             for (const key of Object.keys(peers)) delete peers[key];
-            counter = 0;
             myId = msg.id;
             hostId = msg.host;
             showHost();
@@ -126,7 +117,7 @@
       };
 
       $("send").onclick = () => {
-        const text = `${myName()}: ${$("text").value}`;
+        const text = `${cid}: ${$("text").value}`;
         for (const { channel } of Object.values(peers)) {
           if (channel?.readyState === "open") channel.send(text);
         }
