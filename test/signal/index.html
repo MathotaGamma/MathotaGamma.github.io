@@ -15,6 +15,7 @@
     <button id="check">人数確認（参加しない）</button>
     <button id="members">参加者一覧</button>
 
+    <p>サーバー: <b id="server">確認中…</b></p>
     <p>自分: <b id="me">-</b></p>
     <p>ルーム: <b id="current">-</b> / ホスト: <b id="host">-</b></p>
     <p>参加者: <b id="memberList">-</b></p>
@@ -104,6 +105,57 @@
         return pc;
       }
 
+      // ---- サーバーの起動確認（無料枠は休止していて、久しぶりの通信で起動に時間がかかる）----
+      let serverAwake = false;
+      let wakePromise = null;
+
+      function ensureServer() {
+        if (serverAwake) return Promise.resolve();
+        if (wakePromise) return wakePromise;
+
+        wakePromise = (async () => {
+          const startedAt = Date.now();
+          const elapsed = () => Math.round((Date.now() - startedAt) / 1000);
+          let waiting = false;
+          let ticker = null;
+          $("server").textContent = "確認中…";
+
+          while (true) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            try {
+              const res = await fetch(`${HTTP_BASE}/health`, { cache: "no-store", signal: controller.signal });
+              const body = res.ok ? await res.json() : null;
+              if (body?.status === "ok") break;
+            } catch (e) {
+              // 起動中は接続エラー・タイムアウト・エラーページになる。起動するまで繰り返す
+            } finally {
+              clearTimeout(timer);
+            }
+
+            if (!waiting) {
+              waiting = true;
+              log("サーバー", "サーバーが休止していたため起動しています。1分ほどお待ちください");
+              ticker = setInterval(() => {
+                $("server").textContent = `起動中です。お待ちください…（${elapsed()}秒経過）`;
+              }, 1000);
+              $("server").textContent = `起動中です。お待ちください…（${elapsed()}秒経過）`;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+          }
+
+          clearInterval(ticker);
+          serverAwake = true;
+          wakePromise = null;
+          $("server").textContent = "起動済み";
+          if (waiting) log("サーバー", `起動しました（${elapsed()}秒）`);
+        })();
+
+        return wakePromise;
+      }
+
+      ensureServer(); // ページを開いた時点で起こしておく
+
       // ---- 再接続 ----
       function scheduleReconnect() {
         clearTimeout(reconnectTimer);
@@ -123,6 +175,7 @@
       function dropSocket(sock, text) {
         if (sock !== ws) return;
         ws = null;
+        serverAwake = false; // 再接続の前に、サーバーが起きているか確認し直す
         try {
           sock.close();
         } catch (e) {}
@@ -133,7 +186,7 @@
 
       // mode: "open"=新規作成のみ / "join"=既存ルームへの参加のみ / ""=どちらも可（再接続用）
       async function connect(room, mode, password, isReconnect) {
-        await fetch(`${HTTP_BASE}/health`).catch(() => {});
+        await ensureServer();
         const query = new URLSearchParams({ cid, mode });
         if (password) query.set("pw", password);
         const sock = new WebSocket(`${WS_BASE}/ws/mesh/${encodeURIComponent(room)}?${query}`);
@@ -297,6 +350,7 @@
         const room = $("room").value.trim();
         if (!room) return;
         try {
+          await ensureServer();
           const res = await fetch(`${HTTP_BASE}/api/room/mesh/${encodeURIComponent(room)}`);
           const info = await res.json();
           log(
