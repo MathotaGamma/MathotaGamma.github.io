@@ -8,10 +8,18 @@
   <body>
     <h1>ルーム</h1>
     <input id="room" placeholder="ルーム名（開く時は空欄で自動）" />
+    <input id="password" placeholder="パスワード（任意）" />
     <button id="open">ルームを開く</button>
     <button id="join">参加</button>
     <button id="leave">退室</button>
-    <p>自分: <b id="me">-</b> / 現在のルーム: <b id="current">-</b> / ホスト: <b id="host">-</b></p>
+    <button id="check">人数確認（参加しない）</button>
+    <button id="members">参加者一覧</button>
+
+    <p>自分: <b id="me">-</b></p>
+    <p>ルーム: <b id="current">-</b> / ホスト: <b id="host">-</b></p>
+    <p>参加者: <b id="memberList">-</b></p>
+    <p>生存確認: <b id="alive">-</b></p>
+
     <div id="log"></div>
     <input id="text" placeholder="メッセージ" />
     <button id="send">送信</button>
@@ -19,25 +27,48 @@
     <script>
       const HOST = "signaling-server-dman.onrender.com"; // ローカルなら localhost:8000
       const SECURE = !HOST.startsWith("localhost");
+      const HTTP_BASE = `${SECURE ? "https" : "http"}://${HOST}`;
+      const WS_BASE = `${SECURE ? "wss" : "ws"}://${HOST}`;
       const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+      const PING_INTERVAL = 10000; // 生存確認の間隔
+      const PONG_TIMEOUT = 30000; // これ以上pongが無ければ切断扱い
+      const MAX_RETRY = 8;
+
+      const LEAVE_REASONS = {
+        leave: "退室しました",
+        disconnect: "切断されました",
+        timeout: "応答がなくなりました（タイムアウト）",
+        moved: "別のルームに移動しました",
+        replaced: "再接続のため入れ替わりました",
+      };
 
       const cid = Math.random().toString(36).slice(2, 10); // このページ固有のID。サーバー上の参加者IDにもなる
       const peers = {}; // cid -> { pc, channel }
       let ws = null; // 入室済みの接続
       let myId = null;
       let hostId = null;
+      let members = []; // 部屋にいる人の cid（自分を含む）
+      let session = null; // { room, password } 入室中のルーム（再接続に使う）
+      let retry = 0;
+      let reconnectTimer = null;
+      let lastPong = 0;
 
       const $ = (id) => document.getElementById(id);
       $("me").textContent = cid;
 
-      const log = (text) => {
+      const log = (tag, text) => {
         const div = document.createElement("div");
-        div.textContent = text;
+        div.textContent = `[${new Date().toLocaleTimeString()}] ${tag} ${text}`;
         $("log").appendChild(div);
       };
 
       // 参加者は cid で管理・表示する
-      const labelOf = (id) => (id === myId ? `${id}（自分）` : id);
+      const labelOf = (id) => (id === cid ? `${id}（自分）` : id);
+
+      function renderMembers() {
+        $("memberList").textContent = members.length ? `${members.map(labelOf).join(", ")}（${members.length}人）` : "-";
+      }
 
       function showHost() {
         $("host").textContent = hostId ? labelOf(hostId) : "-";
@@ -48,16 +79,19 @@
         for (const key of Object.keys(peers)) delete peers[key];
         myId = null;
         hostId = null;
+        members = [];
         $("current").textContent = "-";
-        $("host").textContent = "-";
+        $("alive").textContent = "-";
+        showHost();
+        renderMembers();
       }
 
       const sendTo = (to, data) => ws.send(JSON.stringify({ from: myId, to, ...data }));
 
       function setupChannel(peerId, channel) {
         peers[peerId].channel = channel;
-        channel.onopen = () => log(`${labelOf(peerId)} と接続しました`);
-        channel.onmessage = (e) => log(e.data);
+        channel.onopen = () => log("接続", `${labelOf(peerId)} とP2P接続しました`);
+        channel.onmessage = (e) => log("発言", e.data);
       }
 
       function createPeer(peerId) {
@@ -70,54 +104,117 @@
         return pc;
       }
 
-      // mode: "open"=新規作成のみ / "join"=既存ルームへの参加のみ
-      async function start(room, mode) {
-        await fetch(`${SECURE ? "https" : "http"}://${HOST}/health`).catch(() => {});
-        const sock = new WebSocket(
-          `${SECURE ? "wss" : "ws"}://${HOST}/ws/mesh/${encodeURIComponent(room)}?cid=${cid}&mode=${mode}`
-        );
+      // ---- 再接続 ----
+      function scheduleReconnect() {
+        clearTimeout(reconnectTimer);
+        if (!session) return;
+        retry += 1;
+        if (retry > MAX_RETRY) {
+          log("再接続", "再接続に失敗し続けたため中止しました。もう一度参加してください");
+          session = null;
+          return;
+        }
+        const delay = Math.min(1000 * 2 ** (retry - 1), 15000);
+        log("再接続", `${Math.round(delay / 1000)}秒後に再接続します（${retry}/${MAX_RETRY}）`);
+        reconnectTimer = setTimeout(() => connect(session.room, "", session.password, true), delay);
+      }
+
+      // 接続が死んだ（切断・応答なし）ときの共通処理
+      function dropSocket(sock, text) {
+        if (sock !== ws) return;
+        ws = null;
+        try {
+          sock.close();
+        } catch (e) {}
+        resetState();
+        log("接続", text);
+        scheduleReconnect();
+      }
+
+      // mode: "open"=新規作成のみ / "join"=既存ルームへの参加のみ / ""=どちらも可（再接続用）
+      async function connect(room, mode, password, isReconnect) {
+        await fetch(`${HTTP_BASE}/health`).catch(() => {});
+        const query = new URLSearchParams({ cid, mode });
+        if (password) query.set("pw", password);
+        const sock = new WebSocket(`${WS_BASE}/ws/mesh/${encodeURIComponent(room)}?${query}`);
 
         sock.onmessage = async (event) => {
           const msg = JSON.parse(event.data);
 
-          // 入室成功: 前のルームの状態を捨てて、この接続に切り替える
+          // 自分の入室
           if (msg.type === "join") {
             resetState();
             ws = sock;
+            sock.adopted = true;
             myId = msg.id;
             hostId = msg.host;
-            $("current").textContent = msg.room;
+            members = msg.list;
+            session = { room: msg.room, password };
+            retry = 0;
+            lastPong = Date.now();
+            $("current").textContent = msg.room + (msg.password ? "（パスワードあり）" : "");
             showHost();
-            log(`ルーム「${msg.room}」に入室しました${hostId === myId ? "（あなたがホストです）" : ""}`);
+            renderMembers();
+            const action = isReconnect ? "再接続" : "入室";
+            log("自分", `ルーム「${msg.room}」に${action}しました（${msg.count}人）${hostId === myId ? " あなたがホストです" : ""}`);
             return;
           }
 
-          // 失敗（満員・作成済み・存在しない）。いまのルームには影響しない
+          // 失敗（満員・作成済み・存在しない・パスワード違い）。いまのルームには影響しない
           if (msg.type === "error") {
-            log(`エラー: ${msg.message}`);
+            log("エラー", `${msg.message}（${msg.code ?? "-"}）`);
+            if (isReconnect && !sock.adopted && ["bad_password", "room_full"].includes(msg.code)) {
+              sock.noRetry = true;
+              session = null;
+              log("再接続", "再接続できないため中止しました");
+            }
+            return;
+          }
+
+          // 自分が退室した（退室シグナル・別ルームへの移動・同じcidの入れ替え）
+          if (msg.type === "left") {
+            sock.noRetry = true;
+            if (msg.reason === "leave") session = null;
+            log("自分", `ルーム「${msg.room}」から退室しました（${LEAVE_REASONS[msg.reason] ?? msg.reason}）`);
+            if (sock === ws) {
+              ws = null;
+              resetState();
+            }
             return;
           }
 
           if (sock !== ws) return;
 
-          if (msg.type === "left") {
-            log(msg.reason === "moved" ? `別のルームに移動したため「${msg.room}」から退室しました` : `「${msg.room}」から退室しました`);
-            resetState();
-            ws = null;
+          if (msg.type === "pong") {
+            lastPong = Date.now();
+            $("alive").textContent = `OK ${Date.now() - msg.t}ms（${new Date().toLocaleTimeString()}）`;
+            // 人数がずれていたら一覧を取り直す
+            if (msg.count !== members.length) ws.send(JSON.stringify({ type: "members" }));
+          } else if (msg.type === "members") {
+            members = msg.list;
+            hostId = msg.host;
+            showHost();
+            renderMembers();
+            log("一覧", `${members.map(labelOf).join(", ")}（${msg.count}人 / ホスト: ${labelOf(hostId)}）`);
           } else if (msg.type === "new_peer") {
+            if (!members.includes(msg.id)) members.push(msg.id);
+            renderMembers();
+            log("参加", `${msg.id} が参加しました（${msg.count}人）`);
             const pc = createPeer(msg.id);
             setupChannel(msg.id, pc.createDataChannel("chat"));
             await pc.setLocalDescription(await pc.createOffer());
             sendTo(msg.id, { kind: "offer", sdp: pc.localDescription });
           } else if (msg.type === "leave") {
-            log(`${labelOf(msg.id)} が退室しました`);
+            members = members.filter((id) => id !== msg.id);
+            renderMembers();
+            log("退室", `${msg.id} が${LEAVE_REASONS[msg.reason] ?? "退室しました"}（${msg.count}人）`);
             peers[msg.id]?.pc.close();
             delete peers[msg.id];
           } else if (msg.type === "host") {
             const before = labelOf(msg.previous);
             hostId = msg.id;
             showHost();
-            log(`ホストが交代しました: ${before} → ${labelOf(hostId)}${hostId === myId ? "（あなたが新しいホストです）" : ""}`);
+            log("ホスト", `ホストが交代しました: ${before} → ${labelOf(hostId)}${hostId === myId ? " あなたが新しいホストです" : ""}`);
           } else if (msg.to === myId) {
             if (msg.kind === "offer") {
               const pc = createPeer(msg.from);
@@ -133,12 +230,45 @@
         };
 
         sock.onclose = () => {
-          if (sock !== ws) return;
-          log("サーバーとの接続が切れました");
-          resetState();
-          ws = null;
+          if (sock === ws) {
+            dropSocket(sock, "サーバーとの接続が切れました");
+          } else if (isReconnect && !sock.adopted && !sock.noRetry && session) {
+            scheduleReconnect(); // 再接続の試行が失敗した
+          }
         };
       }
+
+      // ---- 生存確認 ----
+      function ping() {
+        if (!ws) return;
+        try {
+          ws.send(JSON.stringify({ type: "ping", t: Date.now() }));
+        } catch (e) {}
+      }
+
+      function checkAlive() {
+        if (!ws) return;
+        if (ws.readyState !== WebSocket.OPEN || Date.now() - lastPong > PONG_TIMEOUT) {
+          $("alive").textContent = "応答なし";
+          dropSocket(ws, "サーバーからの応答がありません");
+          return;
+        }
+        ping();
+      }
+
+      setInterval(checkAlive, PING_INTERVAL);
+      // 端末のスリープ復帰・回線復帰のときは、すぐ確認する
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") ping();
+      });
+      window.addEventListener("online", ping);
+
+      // ---- ボタン ----
+      const start = (room, mode) => {
+        clearTimeout(reconnectTimer);
+        retry = 0;
+        connect(room, mode, $("password").value, false);
+      };
 
       $("open").onclick = () => {
         const room = $("room").value.trim() || Math.random().toString(36).slice(2, 8);
@@ -152,23 +282,52 @@
       };
 
       $("leave").onclick = () => {
+        clearTimeout(reconnectTimer);
         if (!ws) {
-          log("ルームに入っていません");
+          log("自分", session ? "再接続を中止しました" : "ルームに入っていません");
+          session = null;
           return;
         }
+        session = null;
         ws.send(JSON.stringify({ type: "leave" })); // 退室シグナル。サーバーから left が返る
+      };
+
+      // 参加せずに人数・パスワードの有無を確認する
+      $("check").onclick = async () => {
+        const room = $("room").value.trim();
+        if (!room) return;
+        try {
+          const res = await fetch(`${HTTP_BASE}/api/room/mesh/${encodeURIComponent(room)}`);
+          const info = await res.json();
+          log(
+            "確認",
+            info.exists
+              ? `ルーム「${room}」: ${info.count}人 / パスワード${info.password ? "あり" : "なし"}`
+              : `ルーム「${room}」は存在しません`
+          );
+        } catch (e) {
+          log("確認", `取得できませんでした: ${e.message}`);
+        }
+      };
+
+      $("members").onclick = () => {
+        if (!ws) {
+          log("自分", "ルームに入っていません");
+          return;
+        }
+        ws.send(JSON.stringify({ type: "members" }));
       };
 
       $("send").onclick = () => {
         if (!ws) {
-          log("ルームに入っていません");
+          log("自分", "ルームに入っていません");
           return;
         }
         const text = `${cid}: ${$("text").value}`;
         for (const { channel } of Object.values(peers)) {
           if (channel?.readyState === "open") channel.send(text);
         }
-        log(text);
+        log("発言", text);
         $("text").value = "";
       };
     </script>
