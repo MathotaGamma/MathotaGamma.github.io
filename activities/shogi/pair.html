@@ -84,16 +84,17 @@
       <input id="password" placeholder="パスワード（任意）" />
       <button id="open">ルームを開く</button>
       <button id="join">参加</button>
-      <button id="leave">退室</button>
+      <!--<button id="leave">退室</button>
       <button id="check">人数確認（参加しない）</button>
-      <button id="members">参加者一覧</button>
+      <button id="members">参加者一覧</button>-->
 
+      <!--
       <p>サーバー: <b id="server">確認中…</b></p>
       <p>自分: <b id="me">-</b></p>
       <p>ルーム: <b id="current">-</b> / ホスト: <b id="host">-</b></p>
       <p>参加者: <b id="memberList">-</b></p>
       <p>生存確認: <b id="alive">-</b></p>
-
+      -->
       <div class="user-table">
         <div class="user-block" id="user1">AI1</div>
         <div class="user-block" id="user2">AI2</div>
@@ -101,16 +102,16 @@
         <div class="user-block" id="user4">AI4</div>
       </div>
 
-      <div id="log"></div>
+      <!--<div id="log"></div>
       <input id="text" placeholder="メッセージ" />
-      <button id="send">送信</button>
+      <button id="send">送信</button>-->
     </section>
     <section id="section2">
       
     </section>
     <script>
-      const HOST = "signaling-server-dman.onrender.com"; // ローカルなら localhost:8000
-      const SECURE = !HOST.startsWith("localhost");
+      const HOST = "signaling-server-dman.onrender.com";
+      const SECURE = true;
       const HTTP_BASE = `${SECURE ? "https" : "http"}://${HOST}`;
       const WS_BASE = `${SECURE ? "wss" : "ws"}://${HOST}`;
       const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
@@ -127,7 +128,10 @@
         replaced: "再接続のため入れ替わりました",
       };
 
-      const cid = Math.random().toString(36).slice(2, 10); // このページ固有のID。サーバー上の参加者IDにもなる
+      const res = await fetch("https://signaling-server-dman.onrender.com/api/cid", { method: "POST" });
+      const { cid, token } = await res.json();
+      
+      //const cid = Math.random().toString(36).slice(2, 10); // このページ固有のID。サーバー上の参加者IDにもなる
       const peers = {}; // cid -> { pc, channel }
       let ws = null; // 入室済みの接続
       let myId = null;
@@ -270,7 +274,7 @@
       // mode: "open"=新規作成のみ / "join"=既存ルームへの参加のみ / ""=どちらも可（再接続用）
       async function connect(room, mode, password, isReconnect) {
         await ensureServer();
-        const query = new URLSearchParams({ cid, mode });
+        const query = new URLSearchParams({ token, mode });
         if (password) query.set("pw", password);
         const sock = new WebSocket(`${WS_BASE}/ws/mesh/${encodeURIComponent(room)}?${query}`);
 
