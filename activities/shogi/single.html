@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v72
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v73
       ============================================================
 
       【概要】
@@ -1047,6 +1047,30 @@
       #tcp .seg button.on {
         background: #4a8;
         color: #fff;
+      }
+      #tcp .hd {
+        margin: 8px 0 3px;
+        padding: 3px 6px;
+        background: #35405a;
+        color: #fff;
+        font-weight: bold;
+        border-radius: 3px;
+      }
+      #tcp .tcm {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        margin-bottom: 4px;
+        padding: 5px 7px;
+        background: #6a4a10;
+        color: #fff;
+        border-radius: 3px;
+      }
+      #tcp .tcn {
+        display: block;
+        width: 100%;
+        text-align: left;
+        margin: 2px 0;
       }
       #tcp button {
         font-size: 13px;
@@ -4651,7 +4675,8 @@ class DriveAPIManager {
       }
 
       /* ===== 囲い・戦法の表示 ===== */
-      var tacSeen = [{}, {}],
+      var tacLast = [{}, {}],
+        tacSeen = [{}, {}],
         tacKey = '',
         tacQuiet = 1,
         tacTm = 0;
@@ -4790,13 +4815,14 @@ class DriveAPIManager {
               if (cat === 2) line += '<small>' + e[0] + '</small>';
               else {
                 line += '<span class="k' + cat + '">' + e[0] + '</span>';
-                if (!tacSeen[c][e[0]]) fresh.push({ c: c, k: e[0], cat: cat });
+                if (tcEd ? !(tacLast[c] && tacLast[c][e[0]]) : !tacSeen[c][e[0]]) fresh.push({ c: c, k: e[0], cat: cat });
               }
             });
           });
           html += '<div>' + (c ? '☖後手' : '☗先手') + (plName(c) ? '(' + plName(c) + ')' : '') + ' ' + (line || '<small>―</small>') + '</div>';
         });
         el.innerHTML = html;
+        tacLast = now;
         /* 一度出した名前(と上位の名前)は、判定が出たり消えたりしても、その局では二度と大きく出さない */
         [0, 1].forEach(function (c) {
           var mk = function (nm, dep) {
@@ -5996,7 +6022,7 @@ class DriveAPIManager {
         endKif = '';
         sel = null;
         paused = 0;
-        tacQuiet = 1;
+        tacQuiet = tcEd ? 0 : 1;
         tacSeen = [{}, {}];
         tacKey = '';
         renderBtns();
@@ -6068,6 +6094,11 @@ class DriveAPIManager {
           tcToggle(s);
           return;
         }
+        if (tcEd && tcMove === 'free') {
+          tcFreeSq(s);
+          return;
+        }
+        if (tcEd && tcMove === 'real' && !sel && P.b[s]) P.side = P.b[s] >> 4;
         if (!canPlay()) return;
         var p = P.b[s];
         if (sel && sel.tg[s]) {
@@ -6093,6 +6124,15 @@ class DriveAPIManager {
         if (editing) {
           editHand(c, d);
           return;
+        }
+        if (tcEd && tcMode === 'move') {
+          if (tcMove === 'free') {
+            tcFree = { k: 'hand', c: c, t: d };
+            render();
+            tcPanel();
+            return;
+          }
+          P.side = c;
         }
         if (!canPlay() || c !== P.side) return;
         sel = mk(81, d);
@@ -6138,9 +6178,10 @@ class DriveAPIManager {
             'cell' +
             (p && p >> 4 ? ' w' : '') +
             ((p & 15) > 8 ? ' pr' : '') +
-            (!editing && last && (last.t === s || last.f === s) ? ' lm' : '') +
-            (sel && sel.f === s ? ' sl' : '') +
-            (sel && sel.tg[s] ? ' tg' : '') +
+            (!editing && !(tcEd && tcMode !== 'move') && last && (last.t === s || last.f === s) ? ' lm' : '') +
+            (!(tcEd && tcMode !== 'move') && sel && sel.f === s ? ' sl' : '') +
+            (!(tcEd && tcMode !== 'move') && sel && sel.tg[s] ? ' tg' : '') +
+            (tcEd && tcFree && tcFree.k === 'sq' && tcFree.s === s ? ' sl' : '') +
             (tcEd && tcSel[s] ? ' tcr' : '') +
             (tcEd && tcKeys[s] ? ' tcy' : '');
           el.innerHTML = p ? '<span>' + NM[p & 15] + '</span>' : '';
@@ -6492,6 +6533,7 @@ class DriveAPIManager {
         tcEdNext = 0,
         tcView = 'reg',
         tcMode = 'move',
+        tcMove = 'real',
         tcSel = {},
         tcKeys = {},
         tcF = { kind: 'castle', name: '', side: 'both', plies: 0, intr: 1, cap: 1, hands: 0 },
@@ -6499,6 +6541,8 @@ class DriveAPIManager {
         tcDet = null,
         tcAsk = 0,
         tcMsg = '',
+        tcFree = null,
+        tcWork = null,
         tcLs = { castles: [], openings: [] };
 
       function tcSeg(key, items, cur) {
@@ -6513,6 +6557,10 @@ class DriveAPIManager {
         );
       }
 
+      function tcHd(x) {
+        return '<div class="hd">' + x + '</div>';
+      }
+
       function tcSideTxt(s) {
         return s === 'black' ? '先手のみ' : s === 'white' ? '後手のみ' : 'どちらも';
       }
@@ -6523,20 +6571,37 @@ class DriveAPIManager {
           c = g('tdPl');
         if (a) tcF.name = a.value.trim();
         if (b) tcF.plies = Math.max(0, parseInt(b.value, 10) || 0);
-        if (c && tcDet && tcCur() && tcCur()[tcDet.dk][tcDet.nm]) tcCur()[tcDet.dk][tcDet.nm].maxPlies = Math.max(0, parseInt(c.value, 10) || 0);
+        if (c && tcDet && tcCur() && tcCur()[tcDet.dk] && tcCur()[tcDet.dk][tcDet.nm]) tcCur()[tcDet.dk][tcDet.nm].maxPlies = Math.max(0, parseInt(c.value, 10) || 0);
       }
 
       function tcPanel() {
         var el = g('tcp');
         if (!el || el.hidden) return;
         tcRead();
-        var h = tcSeg('v', [['reg', '登録'], ['list', '一覧・ファイル']], tcView === 'detail' ? 'list' : tcView),
-          F = tcF,
-          cu = tcCur();
+        var F = tcF,
+          cu = tcCur(),
+          h = '',
+          top = el.scrollTop;
+        if (tcMsg) h += '<div class="tcm">' + esc(tcMsg) + '</div>';
+        h += tcSeg('v', [['reg', '登録'], ['list', '一覧・ファイル']], tcView === 'detail' ? 'list' : tcView);
         if (tcView === 'reg') {
-          h += tcSeg('m', F.kind === 'castle' ? [['move', '駒を動かす'], ['pc', '配置を選ぶ(赤)']] : [['move', '駒を動かす'], ['pc', '配置を選ぶ(赤)'], ['key', 'キーの駒(黄)']], tcMode);
+          h += tcHd('1. 盤を動かす');
+          h += tcSeg('mv', [['real', '実際の動きで(手番は無視)'], ['free', '直接動かす']], tcMove);
+          if (tcMove === 'free') {
+            var fp = tcFree && tcFree.k === 'sq' ? P.b[tcFree.s] : 0;
+            h += fp
+              ? '<div class="seg"><button data-tc="fpro">成り/不成</button><button data-tc="fhand">持駒にする</button><button data-tc="fdel">盤から消す</button></div>'
+              : '<div style="color:#aaa">' + (tcFree && tcFree.k === 'hand' ? '置くマスをタップ' : '動かす駒(または持駒)をタップ') + '</div>';
+          }
+          h += '<div class="seg"><button data-tc="init">初期配置に戻す</button></div>';
+          h += tcHd('2. 配置を選ぶ(盤をタップ)');
+          h += tcSeg('m', F.kind === 'castle' ? [['move', '駒を動かす'], ['pc', '赤(配置)'], ['erase', '色を消す']] : [['move', '駒を動かす'], ['pc', '赤(配置)'], ['key', '黄(キーの駒)'], ['erase', '色を消す']], tcMode);
+          h += '<div class="seg"><button data-tc="all">盤の全駒を赤にする</button><button data-tc="none">色を全消去</button></div>';
+          h += tcHd('3. 登録する内容');
           h += tcSeg('k', [['castle', '囲い'], ['opening', '戦法']], F.kind);
           h += '<div class="it"><span>名前</span><input type="text" id="tcName" value="' + esc(F.name) + '" style="flex:2;min-width:0"></div>';
+          var ex = F.name && cu && cu[F.kind === 'castle' ? 'castles' : 'openings'] && cu[F.kind === 'castle' ? 'castles' : 'openings'][F.name];
+          if (ex) h += '<div style="color:#9cf">同じ名前があります。「追加」なら、いまの設定のまま配置だけ増やします</div>';
           h += '<div class="it"><span>先後</span></div>' + tcSeg('s', [['both', 'どちらも'], ['black', '先手のみ'], ['white', '後手のみ(後手番目線)']], F.side);
           h += '<div class="it"><span>制限手数(0=なし)</span><input type="number" id="tcPl" min="0" value="' + F.plies + '" style="width:80px"></div>';
           if (F.kind === 'castle') h += tcSeg('i', [['1', '自陣に敵駒が入っていたら認定しない'], ['0', '敵駒が入っていても認定']], F.intr ? '1' : '0');
@@ -6544,11 +6609,12 @@ class DriveAPIManager {
             h += tcSeg('c', [['1', '駒の取り合い可'], ['0', '取り合いが起きたら認定しない']], F.cap ? '1' : '0');
             h += tcSeg('h', [['0', '持ち駒は問わない'], ['1', 'いまの持ち駒を条件にする']], F.hands ? '1' : '0');
           }
+          h += tcHd('4. 登録');
           h += '<div>配置 ' + Object.keys(tcSel).length + '駒' + (F.kind === 'opening' ? ' / キー ' + Object.keys(tcKeys).length + '駒' : '') + (tcEditV ? ' (「' + esc(tcEditV.nm) + '」の配置' + (tcEditV.vi + 1) + 'を編集中)' : '') + '</div>';
-          h += '<div class="seg"><button data-tc="all">盤の全駒を選択</button><button data-tc="none">選択を解除</button><button data-tc="reg">登録</button>' + (tcEditV ? '<button data-tc="upd">この配置を更新</button>' : '') + '</div>';
-          if (tcAsk) h += '<div>同じ名前があります</div><div class="seg"><button data-tc="over">上書き</button><button data-tc="add">別の配置として追加</button><button data-tc="cancel">やめる</button></div>';
-          if (tcMsg) h += '<div style="color:#fc6">' + esc(tcMsg) + '</div>';
+          h += '<div class="seg"><button data-tc="reg">登録</button>' + (tcEditV ? '<button data-tc="upd">この配置を更新</button>' : '') + '</div>';
+          if (tcAsk) h += '<div>同じ名前があります</div><div class="seg"><button data-tc="over">上書き(設定も置き換え)</button><button data-tc="add">配置を追加</button><button data-tc="cancel">やめる</button></div>';
         } else if (tcView === 'list') {
+          h += tcHd('ファイル');
           h +=
             '<div class="it"><span>使うファイル</span><select id="tcFileSel"><option value="">内蔵</option>' +
             Object.keys(TCF.files)
@@ -6556,33 +6622,44 @@ class DriveAPIManager {
                 return '<option value="' + esc(n) + '"' + (n === TCF.active ? ' selected' : '') + '>' + esc(n) + '</option>';
               })
               .join('') +
-            '</select></div><div class="seg"><button data-tc="fnew">新規</button><button data-tc="fren">名前変更</button><button data-tc="fdel">削除</button><button data-tc="fexp">書き出し(JSON)</button><button data-tc="fimp">読み込み(JSON)</button></div>';
+            '</select></div><div class="seg"><button data-tc="fnew">新規</button><button data-tc="fren">名前変更</button><button data-tc="fdel2">削除</button><button data-tc="fexp">書き出し(JSON)</button><button data-tc="fimp">読み込み(JSON)</button></div>';
           if (!cu) h += '<div style="color:#aaa">ファイルを選ぶか、新規で作ってください</div>';
           else
             [['castles', '囲い'], ['openings', '戦法']].forEach(function (k) {
               tcLs[k[0]] = Object.keys(cu[k[0]] || {});
-              h += '<div style="margin-top:6px"><b>' + k[1] + ' ' + tcLs[k[0]].length + '件</b></div>';
+              h += tcHd(k[1] + ' ' + tcLs[k[0]].length + '件');
               tcLs[k[0]].forEach(function (nm, i) {
-                var d = cu[k[0]][nm];
-                h += '<div class="it"><span>' + esc(nm) + ' <small>' + tcSideTxt(d.side) + (d.maxPlies ? ' ' + d.maxPlies + '手以内' : '') + ' 配置' + (d.variants || []).length + '</small></span><button data-tc="dt:' + k[0] + ':' + i + '">詳細</button></div>';
+                h += '<button class="tcn" data-tc="dt:' + k[0] + ':' + i + '">' + esc(nm) + '</button>';
               });
             });
-          if (tcMsg) h += '<div style="color:#fc6">' + esc(tcMsg) + '</div>';
         } else if (tcView === 'detail' && cu && tcDet && cu[tcDet.dk] && cu[tcDet.dk][tcDet.nm]) {
           var d = cu[tcDet.dk][tcDet.nm],
-            isC = tcDet.dk === 'castles';
-          h += '<div><b>' + esc(tcDet.nm) + '</b> <small>' + (isC ? '囲い' : '戦法') + '</small></div>';
+            isC = tcDet.dk === 'castles',
+            vs = d.variants || [],
+            vi = Math.min(tcDet.vi || 0, vs.length - 1),
+            v = vs[vi] || {};
+          h += tcHd('「' + esc(tcDet.nm) + '」(' + (isC ? '囲い' : '戦法') + ')');
+          h += tcHd('設定');
           h += tcSeg('ds', [['both', 'どちらも'], ['black', '先手のみ'], ['white', '後手のみ']], d.side || 'both');
           h += '<div class="it"><span>制限手数(0=なし)</span><input type="number" id="tdPl" min="0" value="' + (d.maxPlies || 0) + '" style="width:80px"></div>';
           if (isC) h += tcSeg('di', [['1', '自陣に敵駒が入っていたら認定しない'], ['0', '敵駒が入っていても認定']], d.noIntrusion === false ? '0' : '1');
           else h += tcSeg('dc', [['1', '駒の取り合い可'], ['0', '取り合いが起きたら認定しない']], d.allowCapture === false ? '0' : '1');
-          (d.variants || []).forEach(function (v, i) {
-            h += '<div class="it"><span>配置' + (i + 1) + ': ' + (v.pieces || []).length + '駒' + (v.keys && v.keys.length ? ' キー' + v.keys.length : '') + (v.hands ? ' 持駒条件' : '') + '</span><button data-tc="vs:' + i + '">盤に表示</button><button data-tc="ve:' + i + '">編集</button><button data-tc="vd:' + i + '">削除</button></div>';
-          });
-          h += '<div class="seg"><button data-tc="dsave">変更を保存</button><button data-tc="drn">名前を変更</button><button data-tc="ddel">この' + (isC ? '囲い' : '戦法') + 'を削除</button><button data-tc="v:list">戻る</button></div>';
-          if (tcMsg) h += '<div style="color:#fc6">' + esc(tcMsg) + '</div>';
+          h += tcHd('配置(' + vs.length + '件)');
+          h += tcSeg(
+            'vs',
+            vs.map(function (x, i) {
+              return [String(i), '配置' + (i + 1)];
+            }),
+            vi
+          );
+          h += '<div>' + (v.pieces || []).length + '駒' + (v.keys && v.keys.length ? ' / キー ' + v.keys.length + '駒' : '') + (v.hands ? ' / 持駒条件あり' : '') + '</div>';
+          h += '<div class="seg"><button data-tc="ve:' + vi + '">この配置を編集</button><button data-tc="vd:' + vi + '">この配置を削除</button></div>';
+          h += tcHd('操作');
+          h += '<div class="seg"><button data-tc="dsave">変更を保存</button><button data-tc="drn">名前を変更</button><button data-tc="ddel">定義ごと削除</button></div>';
+          h += '<div class="seg">' + (tcWork ? '<button data-tc="restore">作業中の局面に戻す</button>' : '') + '<button data-tc="back">一覧へ戻る</button></div>';
         }
         el.innerHTML = h;
+        el.scrollTop = top;
       }
 
       function tcSpecs() {
@@ -6612,30 +6689,42 @@ class DriveAPIManager {
         return o;
       }
 
+      /* 色の付け外し: 赤→もう一度で消える / 黄→赤モードで赤に / 赤→黄モードで黄に / 黄→もう一度で消える */
       function tcToggle(s) {
         tcRead();
-        if (!P.b[s]) return;
-        if (tcMode === 'key') {
-          tcSel[s] = 1;
-          if (tcKeys[s]) delete tcKeys[s];
-          else tcKeys[s] = 1;
-        } else if (tcSel[s]) {
+        if (tcMode === 'erase') {
           delete tcSel[s];
           delete tcKeys[s];
-        } else tcSel[s] = 1;
+        } else if (!P.b[s]) return;
+        else if (tcMode === 'pc') {
+          if (tcKeys[s]) delete tcKeys[s];
+          else if (tcSel[s]) delete tcSel[s];
+          else tcSel[s] = 1;
+        } else if (tcMode === 'key') {
+          if (tcKeys[s]) {
+            delete tcKeys[s];
+            delete tcSel[s];
+          } else {
+            tcSel[s] = 1;
+            tcKeys[s] = 1;
+          }
+        }
         render();
       }
 
       /* 盤の局面を差し替える(手順は消える) */
-      function tcLoadPos(Q) {
+      function tcLoadPos(Q, keepMarks) {
         P = Q;
         startP = clonePos(Q);
         startSfen = toSfen(Q);
         hist = [];
         fut = [];
-        tcSel = {};
-        tcKeys = {};
+        if (!keepMarks) {
+          tcSel = {};
+          tcKeys = {};
+        }
         tcEditV = null;
+        tcFree = null;
         rvAfter();
       }
 
@@ -6648,10 +6737,93 @@ class DriveAPIManager {
         tcLoadPos(np);
       }
 
-      /* 定義の駒配置だけを置いた盤を表示する(先手の向きで表示) */
-      function tcShow(dk, nm, vi) {
-        var v = tcCur()[dk][nm].variants[vi],
-          Q = newPos(),
+      /* 直接動かす(手順は残さず、いまの局面を作り替える) */
+      function tcFreeApply() {
+        startP = clonePos(P);
+        startSfen = toSfen(P);
+        hist = [];
+        fut = [];
+        tcFree = null;
+        rvAfter();
+        tcPanel();
+      }
+
+      function tcFreeSq(s) {
+        var p = P.b[s],
+          q,
+          mover,
+          bt;
+        if (tcFree && tcFree.k === 'hand') {
+          if (!p && P.h[tcFree.c][tcFree.t] > 0) {
+            P.h[tcFree.c][tcFree.t]--;
+            P.b[s] = tcFree.t | (tcFree.c << 4);
+            tcFreeApply();
+          } else {
+            tcFree = null;
+            render();
+            tcPanel();
+          }
+          return;
+        }
+        if (tcFree && tcFree.k === 'sq') {
+          if (tcFree.s === s) {
+            tcFree = null;
+            render();
+            tcPanel();
+            return;
+          }
+          q = P.b[tcFree.s];
+          mover = q >> 4;
+          if (p && p >> 4 === mover) {
+            tcFree = { k: 'sq', s: s };
+            render();
+            tcPanel();
+            return;
+          }
+          if (p && (p & 15) === 8) return;
+          if (p) {
+            bt = (p & 15) > 8 ? (p & 15) - 8 : p & 15;
+            P.h[mover][bt] = Math.min(18, P.h[mover][bt] + 1);
+          }
+          P.b[s] = q;
+          P.b[tcFree.s] = 0;
+          if ((q & 15) === 8) P.k[mover] = s;
+          tcFreeApply();
+          return;
+        }
+        if (p) {
+          tcFree = { k: 'sq', s: s };
+          render();
+          tcPanel();
+        }
+      }
+
+      function tcFreeAct(a) {
+        if (!tcFree || tcFree.k !== 'sq') return;
+        var s = tcFree.s,
+          p = P.b[s],
+          ty = p & 15,
+          c = p >> 4;
+        if (!p) return;
+        if (a === 'fpro') {
+          if (ty > 8) P.b[s] = p - 8;
+          else if (ty !== 5 && ty !== 8) P.b[s] = p + 8;
+        } else if (ty !== 8) {
+          if (a === 'fhand') {
+            var bt = ty > 8 ? ty - 8 : ty;
+            P.h[c][bt] = Math.min(18, P.h[c][bt] + 1);
+          }
+          P.b[s] = 0;
+        }
+        tcFreeApply();
+      }
+
+      /* 定義の駒配置だけを置いた盤を表示する(作業中の局面は覚えておく)。色(赤・黄)も付ける */
+      function tcShowVar(dk, nm, vi) {
+        var d = tcCur()[dk][nm],
+          v = d.variants[vi];
+        if (!tcWork) tcWork = { P: clonePos(P), startP: clonePos(startP), sfen: startSfen, hist: hist, fut: fut, sel: tcSel, keys: tcKeys };
+        var Q = newPos(),
           i,
           c;
         for (i = 0; i < 81; i++) Q.b[i] = 0;
@@ -6682,12 +6854,6 @@ class DriveAPIManager {
             for (var L in hh) Q.h[o[1]]['PLNSGBR'.indexOf(L) + 1] = hh[L];
           });
         tcLoadPos(Q);
-      }
-
-      function tcEditVar(dk, nm, vi) {
-        var d = tcCur()[dk][nm];
-        tcShow(dk, nm, vi);
-        var v = d.variants[vi];
         (v.pieces || []).forEach(function (s0) {
           var sp = tcParse(s0);
           if (sp) tcSel[(sp.f - 1) * 9 + (sp.r - 1)] = 1;
@@ -6696,7 +6862,31 @@ class DriveAPIManager {
           var sp = tcParse(s0);
           if (sp) tcKeys[(sp.f - 1) * 9 + (sp.r - 1)] = 1;
         });
-        tcF = { kind: dk === 'castles' ? 'castle' : 'opening', name: nm, side: d.side || 'both', plies: d.maxPlies || 0, intr: d.noIntrusion === false ? 0 : 1, cap: d.allowCapture === false ? 0 : 1, hands: v.hands ? 1 : 0 };
+        tcDet = { dk: dk, nm: nm, vi: vi };
+        render();
+      }
+
+      function tcRestore() {
+        if (!tcWork) return;
+        var w = tcWork;
+        tcWork = null;
+        P = w.P;
+        startP = w.startP;
+        startSfen = w.sfen;
+        hist = w.hist;
+        fut = w.fut;
+        tcSel = w.sel;
+        tcKeys = w.keys;
+        tcEditV = null;
+        tcFree = null;
+        rvAfter();
+      }
+
+      function tcEditVar(dk, nm, vi) {
+        var d = tcCur()[dk][nm];
+        tcShowVar(dk, nm, vi);
+        tcWork = null;
+        tcF = { kind: dk === 'castles' ? 'castle' : 'opening', name: nm, side: d.side || 'both', plies: d.maxPlies || 0, intr: d.noIntrusion === false ? 0 : 1, cap: d.allowCapture === false ? 0 : 1, hands: d.variants[vi].hands ? 1 : 0 };
         tcEditV = { dk: dk, nm: nm, vi: vi };
         tcView = 'reg';
         tcMode = 'pc';
@@ -6717,6 +6907,22 @@ class DriveAPIManager {
         return fl;
       }
 
+      /* 同じ種類の中に、まったく同じ配置(キーも同じ)がないか */
+      function tcDupe(fl, dk, v, skip) {
+        var key = function (x) {
+            return (x.pieces || []).slice().sort().join(',') + '|' + (x.keys || []).slice().sort().join(',') + '|' + JSON.stringify(x.hands || null);
+          },
+          k = key(v),
+          found = '';
+        Object.keys(fl[dk] || {}).forEach(function (nm) {
+          (fl[dk][nm].variants || []).forEach(function (w, i) {
+            if (skip && skip.nm === nm && skip.vi === i) return;
+            if (key(w) === k) found = nm;
+          });
+        });
+        return found;
+      }
+
       function tcRegister(mode) {
         tcRead();
         var F = tcF,
@@ -6726,7 +6932,7 @@ class DriveAPIManager {
           return tcPanel();
         }
         if (!sp.pieces.length) {
-          tcMsg = '盤の駒をタップして、配置を選んでください';
+          tcMsg = '盤の駒をタップして、配置(赤)を選んでください';
           return tcPanel();
         }
         var fl = tcFileEnsure(),
@@ -6738,6 +6944,12 @@ class DriveAPIManager {
           v.keys = sp.keys;
           v.hands = F.hands ? { own: tcHandObj(P.h[oc]), opp: tcHandObj(P.h[oc ^ 1]) } : null;
         }
+        var dup = tcDupe(fl, dk, v, mode === 'upd' ? tcEditV : null);
+        if (dup) {
+          tcMsg = '同じ配置が「' + dup + '」にすでに登録されています';
+          tcAsk = 0;
+          return tcPanel();
+        }
         var opt = dk === 'castles' ? { side: F.side, maxPlies: F.plies, noIntrusion: !!F.intr } : { side: F.side, maxPlies: F.plies, allowCapture: !!F.cap };
         if (!dict[F.name] && mode !== 'upd') mode = 'over';
         if (!mode) {
@@ -6746,10 +6958,8 @@ class DriveAPIManager {
           return tcPanel();
         }
         if (mode === 'over') dict[F.name] = Object.assign(opt, { variants: [v] });
-        else if (mode === 'add') {
-          dict[F.name] = Object.assign(dict[F.name], opt);
-          dict[F.name].variants.push(v);
-        } else if (mode === 'upd' && tcEditV && dict[tcEditV.nm]) {
+        else if (mode === 'add') dict[F.name].variants.push(v);
+        else if (mode === 'upd' && tcEditV && dict[tcEditV.nm]) {
           Object.assign(dict[tcEditV.nm], opt);
           dict[tcEditV.nm].variants[tcEditV.vi] = v;
           if (F.name !== tcEditV.nm && !dict[F.name]) {
@@ -6761,6 +6971,7 @@ class DriveAPIManager {
         tcEditV = null;
         tcMsg = '登録しました: ' + F.name + (TCF.active ? '(' + TCF.active + ')' : '');
         tcSave();
+        tcPanel();
         render();
       }
 
@@ -6782,34 +6993,48 @@ class DriveAPIManager {
           v = a[1],
           cu = tcCur(),
           nm,
-          d,
-          o;
+          d;
         tcMsg = '';
         if (c === 'v') {
+          if (v === 'reg' && tcWork) tcRestore();
           tcView = v;
           tcAsk = 0;
-        } else if (c === 'm') tcMode = v;
-        else if (c === 'k') {
+        } else if (c === 'back') {
+          tcView = 'list';
+          tcRestore();
+        } else if (c === 'm') {
+          tcMode = v;
+          sel = null;
+          tcFree = null;
+        } else if (c === 'mv') {
+          tcMove = v;
+          sel = null;
+          tcFree = null;
+        } else if (c === 'k') {
           tcF.kind = v;
           if (v === 'castle' && tcMode === 'key') tcMode = 'pc';
         } else if (c === 's') tcF.side = v;
         else if (c === 'i') tcF.intr = +v;
         else if (c === 'c') tcF.cap = +v;
         else if (c === 'h') tcF.hands = +v;
+        else if (c === 'init') {
+          tcWork = null;
+          tcLoadPos(newPos());
+        } else if (c === 'fpro' || c === 'fhand' || c === 'fdel') return tcFreeAct(c);
         else if (c === 'all') {
           for (var i = 0; i < 81; i++) if (P.b[i]) tcSel[i] = 1;
-          render();
+          tcKeys = {};
         } else if (c === 'none') {
           tcSel = {};
           tcKeys = {};
-          render();
-        } else if (c === 'reg') tcRegister('');
-        else if (c === 'upd') tcRegister('upd');
-        else if (c === 'over' || c === 'add') tcRegister(c);
+        } else if (c === 'reg') return tcRegister('');
+        else if (c === 'upd') return tcRegister('upd');
+        else if (c === 'over' || c === 'add') return tcRegister(c);
         else if (c === 'cancel') tcAsk = 0;
         else if (c === 'dt') {
-          tcDet = { dk: v, nm: tcLs[v][+a[2]] };
+          tcDet = { dk: v, nm: tcLs[v][+a[2]], vi: 0 };
           tcView = 'detail';
+          tcShowVar(tcDet.dk, tcDet.nm, 0);
         } else if (cu && tcDet && cu[tcDet.dk] && cu[tcDet.dk][tcDet.nm]) {
           d = cu[tcDet.dk][tcDet.nm];
           if (c === 'ds') {
@@ -6824,13 +7049,16 @@ class DriveAPIManager {
           } else if (c === 'dsave') {
             tcSave();
             tcMsg = '保存しました';
-          } else if (c === 'vs') tcShow(tcDet.dk, tcDet.nm, +v);
+          } else if (c === 'vs') tcShowVar(tcDet.dk, tcDet.nm, +v);
           else if (c === 've') return tcEditVar(tcDet.dk, tcDet.nm, +v);
           else if (c === 'vd') {
-            if (d.variants.length > 1 && confirm('この配置を削除しますか？')) {
-              d.variants.splice(+v, 1);
-              tcSave();
-            } else if (d.variants.length <= 1) tcMsg = '配置が1つしかないため、定義ごと削除してください';
+            if (d.variants.length > 1) {
+              if (confirm('この配置を削除しますか？')) {
+                d.variants.splice(+v, 1);
+                tcSave();
+                tcShowVar(tcDet.dk, tcDet.nm, 0);
+              }
+            } else tcMsg = '配置が1つしかないため、「定義ごと削除」を使ってください';
           } else if (c === 'drn') {
             nm = prompt('新しい名前', tcDet.nm);
             if (nm && nm !== tcDet.nm && !cu[tcDet.dk][nm]) {
@@ -6844,9 +7072,11 @@ class DriveAPIManager {
               delete cu[tcDet.dk][tcDet.nm];
               tcSave();
               tcView = 'list';
+              tcRestore();
             }
-          }
-        } else if (c === 'fnew') {
+          } else if (c === 'restore') tcRestore();
+        } else if (c === 'restore') tcRestore();
+        else if (c === 'fnew') {
           nm = prompt('新しいファイルの名前');
           if (nm && !TCF.files[nm]) {
             TCF.files[nm] = { castles: {}, openings: {} };
@@ -6861,7 +7091,7 @@ class DriveAPIManager {
             TCF.active = nm;
             tcSave();
           }
-        } else if (c === 'fdel' && cu) {
+        } else if (c === 'fdel2' && cu) {
           if (confirm('ファイル「' + TCF.active + '」を削除しますか？')) {
             delete TCF.files[TCF.active];
             TCF.active = '';
@@ -6873,17 +7103,13 @@ class DriveAPIManager {
         render();
       }
 
-      function tcSet(on) {
-        tcEd = on ? 1 : 0;
-        if (!on) {
-          tcSel = {};
-          tcKeys = {};
-          g('tcp').hidden = true;
-          g('info').hidden = false;
-          rvPaint();
-          render();
-          next();
-        }
+      /* 管理モードの終了: 新しい対局の画面に戻る */
+      function tcExit() {
+        tcSel = {};
+        tcKeys = {};
+        tcWork = null;
+        tcFree = null;
+        openStart(null, { top: 'play' });
       }
 
       function rvStore() {
@@ -6960,7 +7186,7 @@ class DriveAPIManager {
         endKif = '';
         sel = null;
         paused = 0;
-        tacQuiet = 1;
+        tacQuiet = tcEd ? 0 : 1;
         tacSeen = [{}, {}];
         tacKey = '';
         g('res').hidden = true;
@@ -7559,7 +7785,7 @@ class DriveAPIManager {
           } else if (v === 'tool') rvTools();
           else if (v === 'goto') rvGo(+bt.dataset.i);
           else if (v === 'tcedit') startEdit();
-          else if (v === 'tcoff') tcSet(0);
+          else if (v === 'tcoff') tcExit();
           else if (v === 'bkoff') bkSet(0);
           else if (v === 'from') openStart(clonePos(P), null, 'この局面から開始', 0, 0);
           else if (v === 'mbr') {
