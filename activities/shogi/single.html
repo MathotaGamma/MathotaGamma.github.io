@@ -5,7 +5,7 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v73
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v74
       ============================================================
 
       【概要】
@@ -90,7 +90,7 @@
       表示だけを上下反転する(盤面・持駒・先手後手の表示が上下反転する。あなたの先手後手も局面も変わらない)。対局画面にはボタンを置かない。
 
       【設定画面の構成】
-      ① AIの強さ・時間(対局中の変更用) / ② 表示・操作 / ③ 定跡 / ④ 囲いの表示 / ⑤ 評価関数(NN) / ⑥ その他 / ⑦ 終盤から開始
+      ① AIの強さ・時間(対局中の変更用) / ② 表示・操作 / ③ 定跡 / ④ 囲い・戦法の表示 / ⑤ 評価関数(NN) / ⑥ その他 / ⑦ 終盤から開始
       対局の設定(モード・手番・時間・強さ・読む深さ)は、ページを開いたときと「新規」の開始画面で決める。
       開始画面: 時間は任意の数値も入力できる。AIが手を決める方法は「時間(秒)」か「深さで決める」(時間制限なしで、指定した深さまで読んで指す)。
       強さ Lv1〜Lv10 は、レベルごとの許容cp内から最善手以外も実際に選ぶ。「手のばらつき」は強さ「無制限」のときだけ。AI vs AI は AI1・AI2 の強さを別々に選べる。
@@ -4808,7 +4808,7 @@ class DriveAPIManager {
         (flip ? [0, 1] : [1, 0]).forEach(function (c) {
           var ds = tacDetectAny(P, c, hist.length),
             line = '';
-          [0, 2].forEach(function (cat) {
+          [0, 1, 2].forEach(function (cat) {
             ds.forEach(function (e) {
               if (e[1] !== cat) return;
               now[c][e[0]] = cat;
@@ -4861,7 +4861,7 @@ class DriveAPIManager {
           Array.prototype.forEach.call(g('ed').children, function (ch) {
             edH += ch.offsetHeight + 4;
           });
-        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, Math.min(edH + 8, inH * 0.4)) : rv ? (g('rvt').hidden ? 160 : 170) : 48) + 12 + 4;
+        var fixedH = 22 + (g('tmr').hidden ? 0 : 22) + 16 + bh + (edOn ? Math.max(64, Math.min(edH + 8, inH * 0.4)) : rv ? (g('rvt').hidden ? (tcEd ? 320 : 160) : 170) : 48) + 12 + 4;
         var cP = Math.min((inW - 4) / 9, (inH - fixedH) / 10.7);
         var cL = Math.min((inW - 240) / 9, (inH - 8) / 10.7);
         var land = cL > cP * 1.08;
@@ -5040,8 +5040,8 @@ class DriveAPIManager {
           '<button id="bBook">定跡ブックを開く</button>' +
           '</div>';
         h +=
-          '<div class="grp"><h4>④ 囲いの表示</h4>' +
-          '<label class="chk"><input type="checkbox" id="tacOn" checked> 囲いを画面に表示する</label>' +
+          '<div class="grp"><h4>④ 囲い・戦法の表示</h4>' +
+          '<label class="chk"><input type="checkbox" id="tacOn" checked> 囲い・戦法を画面に表示する</label>' +
           '<div class="row"><label>囲い・戦法ファイル</label><span><select id="tcFile"></select></span></div>' +
           '</div>';
         h +=
@@ -6009,7 +6009,10 @@ class DriveAPIManager {
         if (editing) return;
         var i = hist.length - 1;
         while (i >= 0 && hist[i].c !== c) i--;
-        if (i < 0) return;
+        if (i < 0) {
+          if (mode === 'vs' && !aiAI && c === human && hist.length) i = 0;
+          else return;
+        }
         while (hist.length > i) {
           var h = hist.pop();
           undo(P, h.m, h.cap);
@@ -6095,7 +6098,7 @@ class DriveAPIManager {
           return;
         }
         if (tcEd && tcMove === 'free') {
-          tcFreeSq(s);
+          tcEditTap(s);
           return;
         }
         if (tcEd && tcMove === 'real' && !sel && P.b[s]) P.side = P.b[s] >> 4;
@@ -6127,9 +6130,7 @@ class DriveAPIManager {
         }
         if (tcEd && tcMode === 'move') {
           if (tcMove === 'free') {
-            tcFree = { k: 'hand', c: c, t: d };
-            render();
-            tcPanel();
+            tcEditHandTap(c, d);
             return;
           }
           P.side = c;
@@ -6158,6 +6159,10 @@ class DriveAPIManager {
             g(id).onclick = function (e) {
               var s = e.target.closest('.hp'),
                 row = id === 'h0' ? 0 : 1;
+              if (tcEd && tcMove === 'free' && tcMode === 'move') {
+                tcEditHandTap(flip ? row : 1 - row, s ? +s.dataset.t : 0);
+                return;
+              }
               if (editing) {
                 editHand(flip ? row : 1 - row, s ? +s.dataset.t : 0);
                 return;
@@ -6194,7 +6199,7 @@ class DriveAPIManager {
             if (n)
               h +=
                 '<span class="hp' +
-                (sel && sel.f === 81 && sel.d === t && c === (editing ? sel.c : P.side) ? ' sl' : '') +
+                (sel && sel.f === 81 && sel.d === t && c === (editing || (tcEd && tcMove === 'free') ? sel.c : P.side) ? ' sl' : '') +
                 '" data-c="' +
                 c +
                 '" data-t="' +
@@ -6587,12 +6592,6 @@ class DriveAPIManager {
         if (tcView === 'reg') {
           h += tcHd('1. 盤を動かす');
           h += tcSeg('mv', [['real', '実際の動きで(手番は無視)'], ['free', '直接動かす']], tcMove);
-          if (tcMove === 'free') {
-            var fp = tcFree && tcFree.k === 'sq' ? P.b[tcFree.s] : 0;
-            h += fp
-              ? '<div class="seg"><button data-tc="fpro">成り/不成</button><button data-tc="fhand">持駒にする</button><button data-tc="fdel">盤から消す</button></div>'
-              : '<div style="color:#aaa">' + (tcFree && tcFree.k === 'hand' ? '置くマスをタップ' : '動かす駒(または持駒)をタップ') + '</div>';
-          }
           h += '<div class="seg"><button data-tc="init">初期配置に戻す</button></div>';
           h += tcHd('2. 配置を選ぶ(盤をタップ)');
           h += tcSeg('m', F.kind === 'castle' ? [['move', '駒を動かす'], ['pc', '赤(配置)'], ['erase', '色を消す']] : [['move', '駒を動かす'], ['pc', '赤(配置)'], ['key', '黄(キーの駒)'], ['erase', '色を消す']], tcMode);
@@ -6616,13 +6615,9 @@ class DriveAPIManager {
         } else if (tcView === 'list') {
           h += tcHd('ファイル');
           h +=
-            '<div class="it"><span>使うファイル</span><select id="tcFileSel"><option value="">内蔵</option>' +
-            Object.keys(TCF.files)
-              .map(function (n) {
-                return '<option value="' + esc(n) + '"' + (n === TCF.active ? ' selected' : '') + '>' + esc(n) + '</option>';
-              })
-              .join('') +
-            '</select></div><div class="seg"><button data-tc="fnew">新規</button><button data-tc="fren">名前変更</button><button data-tc="fdel2">削除</button><button data-tc="fexp">書き出し(JSON)</button><button data-tc="fimp">読み込み(JSON)</button></div>';
+            '<div>使うファイル</div>' +
+            tcSeg('fsel', [['', '内蔵']].concat(Object.keys(TCF.files).map(function (n) { return [esc(n), esc(n)]; })), TCF.active) +
+            '<div class="seg"><button data-tc="fnew">新規</button><button data-tc="fren">名前変更</button><button data-tc="fdel2">削除</button><button data-tc="fexp">書き出し(JSON)</button><button data-tc="fimp">読み込み(JSON)</button></div>';
           if (!cu) h += '<div style="color:#aaa">ファイルを選ぶか、新規で作ってください</div>';
           else
             [['castles', '囲い'], ['openings', '戦法']].forEach(function (k) {
@@ -6738,6 +6733,33 @@ class DriveAPIManager {
       }
 
       /* 直接動かす(手順は残さず、いまの局面を作り替える) */
+      /* 直接動かす: 局面編集(editClick / editHand)とまったく同じ操作。変わったら、その局面を新しい出発点にする */
+      function tcAfterEdit(before) {
+        var i, c;
+        P.k = [-1, -1];
+        for (i = 0; i < 81; i++) if (P.b[i] && (P.b[i] & 15) === 8) P.k[P.b[i] >> 4] = i;
+        if (toSfen(P) !== before) {
+          startP = clonePos(P);
+          startSfen = toSfen(P);
+          hist = [];
+          fut = [];
+          rvAfter();
+        }
+        tcPanel();
+      }
+
+      function tcEditTap(s) {
+        var b = toSfen(P);
+        editClick(s);
+        tcAfterEdit(b);
+      }
+
+      function tcEditHandTap(c, d) {
+        var b = toSfen(P);
+        editHand(c, d);
+        tcAfterEdit(b);
+      }
+
       function tcFreeApply() {
         startP = clonePos(P);
         startSfen = toSfen(P);
@@ -6818,49 +6840,108 @@ class DriveAPIManager {
         tcFreeApply();
       }
 
-      /* 定義の駒配置だけを置いた盤を表示する(作業中の局面は覚えておく)。色(赤・黄)も付ける */
-      function tcShowVar(dk, nm, vi) {
-        var d = tcCur()[dk][nm],
-          v = d.variants[vi];
-        if (!tcWork) tcWork = { P: clonePos(P), startP: clonePos(startP), sfen: startSfen, hist: hist, fut: fut, sel: tcSel, keys: tcKeys };
-        var Q = newPos(),
+      function sfenToPos(sfen) {
+        var q = sfen.trim().split(/\s+/),
+          rows = q[0].split('/'),
+          Q = newPos(),
           i,
           c;
         for (i = 0; i < 81; i++) Q.b[i] = 0;
         for (c = 0; c < 2; c++) for (i = 0; i < 8; i++) Q.h[c][i] = 0;
-        Q.side = 0;
         Q.k = [-1, -1];
-        (v.pieces || []).forEach(function (s0) {
-          var sp = tcParse(s0);
-          if (!sp) return;
-          var idx = (sp.f - 1) * 9 + (sp.r - 1),
-            col = sp.own ? 0 : 1;
-          Q.b[idx] = (sp.ty + (sp.promo ? 8 : 0)) | (col << 4);
-          if (sp.ty === 8) Q.k[col] = idx;
-        });
-        [0, 1].forEach(function (col) {
-          if (Q.k[col] >= 0) return;
-          var cand = col ? [36, 27, 45, 0, 72] : [44, 53, 35, 8, 80];
-          for (i = 0; i < cand.length; i++)
-            if (!Q.b[cand[i]]) {
-              Q.b[cand[i]] = 8 | (col << 4);
-              Q.k[col] = cand[i];
-              return;
+        rows.forEach(function (row, r) {
+          var col = 0,
+            promo = 0;
+          for (var j = 0; j < row.length; j++) {
+            var ch = row[j];
+            if (ch === '+') {
+              promo = 8;
+              continue;
             }
+            if (/[1-9]/.test(ch)) {
+              col += +ch;
+              promo = 0;
+              continue;
+            }
+            var up = ch.toUpperCase(),
+              ty = 'PLNSGBRK'.indexOf(up) + 1,
+              cc = ch === up ? 0 : 1,
+              idx = (8 - col) * 9 + r;
+            if (ty < 1 || col > 8) throw new Error('sfen');
+            Q.b[idx] = (ty + promo) | (cc << 4);
+            if (ty === 8) Q.k[cc] = idx;
+            col++;
+            promo = 0;
+          }
         });
-        if (v.hands)
-          [['own', 0], ['opp', 1]].forEach(function (o) {
-            var hh = v.hands[o[0]] || {};
-            for (var L in hh) Q.h[o[1]]['PLNSGBR'.indexOf(L) + 1] = hh[L];
+        Q.side = q[1] === 'w' ? 1 : 0;
+        if (q[2] && q[2] !== '-') {
+          var n = '';
+          for (i = 0; i < q[2].length; i++) {
+            var h2 = q[2][i];
+            if (/[0-9]/.test(h2)) {
+              n += h2;
+              continue;
+            }
+            var u2 = h2.toUpperCase(),
+              t2 = 'PLNSGBR'.indexOf(u2) + 1;
+            if (t2 > 0) Q.h[h2 === u2 ? 0 : 1][t2] += n ? +n : 1;
+            n = '';
+          }
+        }
+        if (Q.k[0] < 0 || Q.k[1] < 0) throw new Error('sfen');
+        return Q;
+      }
+
+      /* 定義の駒配置を、盤全体の局面の上に表示する(作業中の局面は覚えておく)。色(赤・黄)も付ける */
+      function tcShowVar(dk, nm, vi) {
+        var d = tcCur()[dk][nm],
+          v = d.variants[vi];
+        if (!tcWork) tcWork = { P: clonePos(P), startP: clonePos(startP), sfen: startSfen, hist: hist, fut: fut, sel: tcSel, keys: tcKeys };
+        var Q = null,
+          oc = d.side === 'white' ? 1 : 0,
+          i,
+          c;
+        if (v.sfen)
+          try {
+            Q = sfenToPos(v.sfen);
+          } catch (er) {
+            Q = null;
+          }
+        if (!Q) {
+          /* 古い登録(局面を保存していない): 平手の局面の上に、定義の駒を置く */
+          oc = 0;
+          Q = newPos();
+          (v.pieces || []).forEach(function (s0) {
+            var sp = tcParse(s0);
+            if (sp && sp.ty === 8) for (i = 0; i < 81; i++) if ((Q.b[i] & 15) === 8 && Q.b[i] >> 4 === (sp.own ? 0 : 1)) Q.b[i] = 0;
           });
+          (v.pieces || []).forEach(function (s0) {
+            var sp = tcParse(s0);
+            if (!sp) return;
+            Q.b[(sp.f - 1) * 9 + (sp.r - 1)] = (sp.ty + (sp.promo ? 8 : 0)) | ((sp.own ? 0 : 1) << 4);
+          });
+          Q.k = [-1, -1];
+          for (i = 0; i < 81; i++) if ((Q.b[i] & 15) === 8) Q.k[Q.b[i] >> 4] = i;
+          [0, 1].forEach(function (col) {
+            if (Q.k[col] >= 0) return;
+            var cand = col ? [36, 27, 45, 0, 72] : [44, 53, 35, 8, 80];
+            for (i = 0; i < cand.length; i++)
+              if (!Q.b[cand[i]]) {
+                Q.b[cand[i]] = 8 | (col << 4);
+                Q.k[col] = cand[i];
+                return;
+              }
+          });
+        }
         tcLoadPos(Q);
         (v.pieces || []).forEach(function (s0) {
           var sp = tcParse(s0);
-          if (sp) tcSel[(sp.f - 1) * 9 + (sp.r - 1)] = 1;
+          if (sp) tcSel[tcIdx(oc, sp.f, sp.r)] = 1;
         });
         (v.keys || []).forEach(function (s0) {
           var sp = tcParse(s0);
-          if (sp) tcKeys[(sp.f - 1) * 9 + (sp.r - 1)] = 1;
+          if (sp) tcKeys[tcIdx(oc, sp.f, sp.r)] = 1;
         });
         tcDet = { dk: dk, nm: nm, vi: vi };
         render();
@@ -6938,7 +7019,7 @@ class DriveAPIManager {
         var fl = tcFileEnsure(),
           dk = F.kind === 'castle' ? 'castles' : 'openings',
           dict = fl[dk],
-          v = { pieces: sp.pieces },
+          v = { pieces: sp.pieces, sfen: toSfen(P) },
           oc = F.side === 'white' ? 1 : 0;
         if (dk === 'openings') {
           v.keys = sp.keys;
@@ -7097,6 +7178,9 @@ class DriveAPIManager {
             TCF.active = '';
             tcSave();
           }
+        } else if (c === 'fsel') {
+          TCF.active = a.slice(1).join(':');
+          tcSave();
         } else if (c === 'fexp') tcExport();
         else if (c === 'fimp') g('tcf').click();
         tcPanel();
@@ -7137,7 +7221,7 @@ class DriveAPIManager {
           return;
         }
         if (tcEd) {
-          el.innerHTML = '<div class="rr"><button data-r="prev">◀ 一手戻る</button><button data-r="first">最初へ</button><button data-r="tcedit">局面編集</button><button data-r="tcoff">終了</button></div>';
+          el.innerHTML = '<div class="rr"><button data-r="prev">◀ 一手戻る</button><button data-r="first">最初へ</button><button data-r="tcoff">終了</button></div>';
           el.hidden = false;
           tcPanel();
           layoutSoon();
@@ -8454,7 +8538,10 @@ class DriveAPIManager {
           if (V.lv === '11' || (av && V.lv2 === '11')) h += '<div class="row"><b>AIが手を決める方法</b>' + seg('ai', [['5', '5秒'], ['10', '10秒'], ['20', '20秒'], ['c', '任意'], ['0', '深さで決める']]) + (V.ai === 'c' ? inp('aiC', '秒/手') : '') + '</div>';
           if (V.ai === '0' && (V.lv === '11' || (av && V.lv2 === '11')))
             h += '<div class="row"><b>読む深さ</b><div class="two"><div><small>' + (av ? 'AI1(先手)' : 'AI') + '</small>' + inp('D', '手') + '</div><div><small>' + (av ? 'AI2(後手)' : 'あなたの局面の解析') + '</small>' + inp('DU', '手') + '</div></div></div>';
-        } else if (V.top !== 'tac') h += '<div class="row"><b>解析の深さ</b>' + inp('D', '手') + '</div>';
+        } else if (V.top === 'tac') {
+          V.tcf = TCF.active;
+          h += '<div class="row"><b>囲い・戦法ファイル</b>' + seg('tcf', [['', '内蔵']].concat(Object.keys(TCF.files).map(function (n) { return [esc(n), esc(n)]; }))) + '</div>';
+        } else h += '<div class="row"><b>解析の深さ</b>' + inp('D', '手') + '</div>';
         if (V.top === 'review') h += '<div class="row"><button data-k="rvfile" style="width:100%;padding:9px">棋譜ファイルを読み込む</button></div><div class="row"><b>以前の対局</b>' + pastList().map(function (e, k) {
           return '<div style="display:flex;gap:6px;align-items:center;margin:4px 0;font-size:13px"><span style="flex:1">' + new Date(e.t).toLocaleString('ja-JP') + ' ' + e.n + '手 ' + (e.res || '') + '</span><button data-k="pg" data-v="' + k + '">開く</button></div>';
         }).join('') + '</div>';
@@ -8488,6 +8575,14 @@ class DriveAPIManager {
         bootDlg = 0;
         menuVis();
         g('sg').hidden = true;
+        if (sgSp) {
+          var kc = [0, 0];
+          for (var q = 0; q < 81; q++) if (sgSp.b[q] && (sgSp.b[q] & 15) === 8) kc[sgSp.b[q] >> 4]++;
+          if (kc[0] !== 1 || kc[1] !== 1) {
+            alert('玉が先手・後手1枚ずつ必要です。この局面からは始められません');
+            return;
+          }
+        }
         var sp = sgSp,
           kp = sgKeep;
         sgSp = null;
@@ -8544,7 +8639,12 @@ class DriveAPIManager {
           sgV.top = 'review';
           sgGo('pg:' + b.dataset.v);
         }
-        else if (k && b.dataset.v !== undefined) {
+        else if (k === 'tcf') {
+          TCF.active = b.dataset.v;
+          tcSave();
+          sgRead();
+          sgPaint();
+        } else if (k && b.dataset.v !== undefined) {
           sgRead();
           sgV[k] = b.dataset.v;
           sgPaint();
