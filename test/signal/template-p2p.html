@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>Signal</title>
+    <style>
+      #message-container-div {
+        display: flex;
+        flex-direction: column;
+      }
+      
+      .message-span {
+        padding: 2px;
+        border: 1px solid green;
+        border-radius: 3px;
+        margin: 2px 2px;
+      }
+      .message-span[data-me="true"] {
+        border: 1px solid blue;
+        margin: 2px 2px 2px auto;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Signal</h1>
+    <div id="log-div"></div>
+    <div id="rtt"></div>
+    <form id="send-form">
+      <input type="text" id="send-text-inp" placeholder="送信するテキストを入力..." required>
+      <input type="submit" id="send-text-btn" value="送信" disabled>
+    </form>
+    <div id="message-container-div"></div>
+    <script type="module">
+function log(text, isConsole=true) {
+  if (isConsole) console.log(text);
+  document.getElementById('log-div').innerHTML = text;
+}
+
+
+const SERVER = "signaling-server-dman.onrender.com";
+const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+let ws = null;
+let cid = null;
+const peers = {}; // cid -> { pc, channel }
+// wsで届いたシグナルを順番に処理するための列
+let queue = Promise.resolve();
+
+async function wakeServer() {
+  
+  let isTimeout = false;
+  let isSuccess = false;
+  
+  const controller = new AbortController();
+  const stopRepeatTimerId = setTimeout(() => {
+    controller.abort();
+  }, 180000);
+  
+  try {
+    while (!controller.signal.aborted) {
+      try {
+        const res = await fetch(`https://${SERVER}/health`, {
+          method: "GET",
+          signal: controller.signal
+        });
+        const { status } = await res.json();
+        if (status === "ok") {
+          isSuccess = true;
+          break;
+        }
+      } catch {
+        if (controller.signal.aborted)
+          break;
+      }
+    
+      await new Promise((resolve) => {
+        let timerId;
+        const onAbort = () => {
+          clearTimeout(timerId);
+          resolve();
+        }
+        timerId = setTimeout(() => {
+          controller.signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, 2000);
+        controller.signal.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+  } finally {
+    clearTimeout(stopRepeatTimerId);
+  }
+  
+  return isSuccess;
+}
+
+async function getCidAndToken() {
+  const res = await fetch(`https://${SERVER}/api/cid`, { method: "POST" });
+  const { cid, token } = await res.json();
+  return { cid, token };
+}
+
+async function joinRoom(token, room, password=null, mode="") {
+  const query = new URLSearchParams({ token, mode });
+  if (password)
+    query.set("pw", password);
+  console.log(`${query}`);
+  ws = new WebSocket(`wss://${SERVER}/ws/mesh/${encodeURIComponent(room)}?${query}`);
+  
+  ws.onmessage = (e) => {
+    const receiveData = JSON.parse(e.data);
+    // キューに受信データ処理を追加
+    queue = queue.then(() => wsReceive(receiveData)).catch(console.error);
+  }
+  ws.onclose = () => log("サーバーと切断されました(P2P接続は続きます)。");
+}
+
+async function wsReceive(data) {
+  switch (data.type) {
+    case "pong":
+      const now = new Date();
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ss = String(now.getSeconds()).padStart(2, '0');
+      
+      return;
+    case "new_peer":
+      const pc = createPeer(data.id);
+      setupChannel(data.id, pc.createDataChannel("chat"));
+      await pc.setLocalDescription(await pc.createOffer());
+      wsSend({from: cid, to: data.id, kind: "offer", sdp: pc.localDescription });
+      log('offer送信完了');
+      return;
+    
+  }
+  // console.log(`wsで受信: ${JSON.stringify(data)}`);
+  
+  // 全員宛に送信されたデータ
+  
+  
+  // 自分宛に送信されたデータ以外は抜ける
+  if (data.to !== cid)
+    return;
+  
+  switch (data.kind) {
+    case "ice":
+      await peers[data.from]?.pc.addIceCandidate(data.candidate);
+      return;
+    case "offer":
+      const pc = createPeer(data.from);
+      await pc.setRemoteDescription(data.sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      wsSend({
+        kind: "answer",
+        from: cid,
+        to: data.from,
+        sdp: pc.localDescription,
+      });
+      log("answer送信完了");
+      return;
+    case "answer":
+      await peers[data.from].pc.setRemoteDescription(data.sdp);
+      return;
+  }
+}
+
+// peerを作成してベースをpeersに設定する
+function createPeer(peerId) {
+  const pc = new RTCPeerConnection(ICE);
+  peers[peerId] = { pc, channel: null };
+  pc.onicecandidate = (e) => {
+    if (e.candidate)
+      wsSend({
+        kind: "ice",
+        from: cid,
+        to: peerId,
+        candidate: e.candidate,
+      });
+  }
+  
+  // offerを受け取った側はここで受け取る
+  pc.ondatachannel = (e) => setupChannel(peerId, e.channel);
+  
+  return pc;
+}
+
+// channelを設定し、channelのイベントハンドラを設定する。
+function setupChannel(peerId, channel) {
+  peers[peerId].channel = channel;
+  
+  channel.onopen = () => {
+    log(`${peerId}とP2P接続を開始しました`);
+    document.getElementById("send-text-btn").disabled = false;
+  }
+  channel.onmessage = (e) => p2pReceive(JSON.parse(e.data));
+}
+
+function p2pReceive(data) {
+  console.log(data);
+  // log(`P2P受信(from:${peerId}): ${e.data}`);
+  switch (data.kind) {
+    case "ping":
+      sendToOne(data.from, { from: cid, kind: "pong", t: data.t });
+      return;
+    case "pong":
+      log(`${data.from}とのP2P通信のRTT: ${Date.now()-parseInt(data.t)}ms`);
+      return;
+  }
+}
+
+function sendToAll(data) {
+  const text = JSON.stringify(data);
+  for (const to of Object.keys(peers)) {
+    const peer = peers[to];
+    if (peer.channel && peer.channel.readyState === "open") {
+      peer.channel.send(text);
+      log(`P2Pで${to}に送信しました`);
+    }
+  }
+}
+
+function sendToOne(to, data) {
+  const channel = peers[to]?.channel;
+  if (channel && channel.readyState === "open") {
+    channel.send(JSON.stringify(data));
+    log(`P2Pで${to}に送信しました`);
+  }
+}
+
+document.getElementById('send-text-btn').addEventListener('click', (e) => {
+  e.preventDefault();
+  sendToAll({ from: cid, kind: "ping", t: Date.now() });
+});
+
+async function waitWsOpen() {
+  if (!ws)
+    return false;
+  let ok = ws.readyState === WebSocket.OPEN;
+  const controller = new AbortController();
+  const stopRepeatTimerId = setTimeout(() => {
+    controller.abort();
+  }, 3000);
+  while(!ok && !controller.signal.aborted) {
+    ok = ws.readyState === WebSocket.OPEN;
+    await new Promise((resolve) => {
+      let timerId;
+      const onAbort = () => {
+        clearTimeout(timerId);
+        resolve();
+      }
+      timerId = setTimeout(() => {
+        controller.signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, 1000);
+      controller.signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+  return ok;
+}
+
+function wsSend(data) {
+  if (ws && ws.readyState === WebSocket.OPEN)
+    ws.send(JSON.stringify(data));
+  else
+    log(`wsでの送信に失敗しました。wsの存在: ${!!ws}${ws ? `, wsのreadyState: ${ws.readyState}` : ""}`);
+}
+
+
+async function processes() {
+  log("サーバーに接続しています。しばらくお待ちください。");
+  const isWoke = await wakeServer();
+  log(isWoke ? "サーバーに接続できました。" : "サーバーに接続できませんでした。再度試してください。");
+  if (!isWoke)
+    return;
+  
+  cid = null;
+  let token = null;
+  
+  const preToken = sessionStorage.getItem('test/life-shave/signal/_token');
+  console.log(preToken);
+  let isUsedPreToken = false;
+  if (preToken != null) {
+    isUsedPreToken = (await (await fetch(`https://${SERVER}/api/token/verify?token=${preToken}`)).json()).valid;
+    if (isUsedPreToken) {
+      token = preToken;
+      cid = token.split('.')[0];
+      log(`以前のtoken,cidを使用します(cid: ${cid})。`);
+      isUsedPreToken = true;
+    }
+  }
+  
+  if (!isUsedPreToken)
+    ({ cid, token } = await getCidAndToken());
+  sessionStorage.setItem('test/life-shave/signal/_token', token);
+  log("あなたのcid : "+cid, false);
+  console.log(`cid: ${cid}, token: ${token}`);
+  
+  // console.log(await (await fetch(`https://${SERVER}/api/token/verify?token=${token}`)).json());
+  
+  await joinRoom(token, 1234);
+  
+  const wsOpened = await waitWsOpen();
+  if (!wsOpened) {
+    log("wsの開通処理がタイムアウトしました。再度試してください。");
+    return;
+  }
+  
+  log("wsの開通に成功しました。");
+  wsSend({ type: "ping", t: Date.now() });
+  setInterval(() => wsSend({ type: "ping", t: Date.now() }), 10000);
+}
+
+processes();
+    </script>
+  </body>
+</html>
