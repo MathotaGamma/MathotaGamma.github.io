@@ -191,10 +191,11 @@ function setupChannel(peerId, channel) {
     log(`${peerId}とP2P接続を開始しました`);
     document.getElementById("send-text-btn").disabled = false;
   }
-  channel.onmessage = (e) => p2pReceive(e.data);
+  channel.onmessage = (e) => p2pReceive(JSON.parse(e.data));
 }
 
 function p2pReceive(data) {
+  console.log(data);
   // log(`P2P受信(from:${peerId}): ${e.data}`);
   switch (data.kind) {
     case "ping":
@@ -202,6 +203,7 @@ function p2pReceive(data) {
       return;
     case "pong":
       log(`${data.from}とのP2P通信のRTT: ${Date.now()-parseInt(data.t)}ms`);
+      return;
   }
 }
 
@@ -218,8 +220,10 @@ function sendToAll(data) {
 
 function sendToOne(to, data) {
   const channel = peers[to]?.channel;
-  if (channel && channel.readyState === "open")
+  if (channel && channel.readyState === "open") {
     channel.send(JSON.stringify(data));
+    log(`P2Pで${to}に送信しました`);
+  }
 }
 
 document.getElementById('send-text-btn').addEventListener('click', (e) => {
