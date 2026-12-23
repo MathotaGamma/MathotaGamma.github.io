@@ -27,7 +27,7 @@
     <div id="rtt"></div>
     <form id="send-form">
       <input type="text" id="send-text-inp" placeholder="送信するテキストを入力..." required>
-      <input type="submit" id="send-text-btn" value="送信" onclick="sendToAll({message: 'test'})" disabled>
+      <input type="submit" id="send-text-btn" value="送信" disabled>
     </form>
     <div id="message-container-div"></div>
     <script type="module">
@@ -191,14 +191,28 @@ function setupChannel(peerId, channel) {
     log(`${peerId}とP2P接続を開始しました`);
     document.getElementById("send-text-btn").disabled = false;
   }
-  channel.onmessage = (e) => log(`P2P受信(from:${peerId}): ${e.data}`);
+  channel.onmessage = (e) => p2pReceive(e.data);
+}
+
+function p2pReceive(data) {
+  // log(`P2P受信(from:${peerId}): ${e.data}`);
+  switch (data.kind) {
+    case "ping":
+      sendToOne(data.from, { from: cid, kind: "pong", t: data.t });
+      return;
+    case "pong":
+      log(`${data.from}とのP2P通信のRTT: ${Date.now()-parseInt(data.t)}ms`);
+  }
 }
 
 function sendToAll(data) {
   const text = JSON.stringify(data);
-  for (const peer of Object.values(peers)) {
-    if (peers.channel && peer.channel.readyState === "open")
+  for (const to of Object.keys(peers)) {
+    const peer = peers[to];
+    if (peer.channel && peer.channel.readyState === "open") {
       peer.channel.send(text);
+      log(`P2Pで${to}に送信しました`);
+    }
   }
 }
 
@@ -208,6 +222,10 @@ function sendToOne(to, data) {
     channel.send(JSON.stringify(data));
 }
 
+document.getElementById('send-text-btn').addEventListener('click', (e) => {
+  e.preventDefault();
+  sendToAll({ from: cid, kind: "ping", t: Date.now() });
+});
 
 async function waitWsOpen() {
   if (!ws)
