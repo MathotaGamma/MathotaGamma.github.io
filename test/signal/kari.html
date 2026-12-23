@@ -124,26 +124,56 @@ async function wsReceive(data) {
       
       return;
     case "new_peer":
-      const pc = createPeer(peerId);
-      log('pc: '+String(pc));
+      const pc = createPeer(data.id);
+      log(`pcを作成しました: ${pc}`);
+      setupChannel(data.id, pc.createDataChannel("chat"));
+      log("channelを設定しました。localDescriptionへの設定を開始します。");
+      await pc.setLocalDescription(await pc.createOffer());
+      log("localDescriptionへの設定が完了しました。相手にofferを送信します。");
+      wsSend({from: cid, to: data.id, kind: "offer", sdp: pc.localDescription });
+      log('offer送信完了');
       return;
     
   }
   console.log(`wsで受信: ${JSON.stringify(data)}`);
   
-  if (data.kind === "message")
-    receiveMessage(data.from, data.message);
+  // 全員宛に送信されたデータ
+  
+  
+  // 自分宛に送信されたデータ以外は抜ける
+  if (data.to !== cid)
+    return;
+  
+  switch (data.kind) {
+    case "ice":
+      await peers[data.from]?.pc.addIceCandidate(data.candidate);
+      return;
+    case "offer":
+      const pc = createPeer(data.from);
+      await pc.setRemoteDescription(data.sdp);
+      await pc.setLocalDescription(await pc.createAnswer());
+      wsSend({
+        kind: "answer",
+        from: cid,
+        to: data.from,
+        sdp: pc.localDescription,
+      });
+      return;
+    case "answer":
+      await peers[data.from].pc.setRemoteDescription(data.sdp);
+      return;
+  }
 }
 
 function createPeer(peerId) {
-  const pc = RTCPeerConnection(ICE);
+  const pc = new RTCPeerConnection(ICE);
   peers[peerId] = { pc, channel: null };
   pc.onicecandidate = (e) => {
     if (e.candidate)
       wsSend({
-        kind: ice,
-        from:cid,
-        to: data.id,
+        kind: "ice",
+        from: cid,
+        to: peerId,
         candidate: e.candidate,
       });
   }
@@ -156,6 +186,7 @@ function createPeer(peerId) {
 
 function setupChannel(peerId, channel) {
   peers[peerId].channel = channel;
+  
   channel.onopen = () => log(`${peerId}とP2P接続を開始しました`);
   channel.onmessage = (e) => log(`P2P受信(from:${peerId}): ${e.data}`);
 }
