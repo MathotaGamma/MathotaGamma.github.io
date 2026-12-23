@@ -27,7 +27,7 @@
     <div id="rtt"></div>
     <form id="send-form">
       <input type="text" id="send-text-inp" placeholder="送信するテキストを入力..." required>
-      <input type="submit" id="send-text-btn" value="送信" disabled>
+      <input type="submit" id="send-text-btn" value="送信" onclick="sendToAll({message: 'test'})" disabled>
     </form>
     <div id="message-container-div"></div>
     <script type="module">
@@ -125,17 +125,14 @@ async function wsReceive(data) {
       return;
     case "new_peer":
       const pc = createPeer(data.id);
-      log(`pcを作成しました: ${pc}`);
       setupChannel(data.id, pc.createDataChannel("chat"));
-      log("channelを設定しました。localDescriptionへの設定を開始します。");
       await pc.setLocalDescription(await pc.createOffer());
-      log("localDescriptionへの設定が完了しました。相手にofferを送信します。");
       wsSend({from: cid, to: data.id, kind: "offer", sdp: pc.localDescription });
       log('offer送信完了');
       return;
     
   }
-  console.log(`wsで受信: ${JSON.stringify(data)}`);
+  // console.log(`wsで受信: ${JSON.stringify(data)}`);
   
   // 全員宛に送信されたデータ
   
@@ -158,6 +155,7 @@ async function wsReceive(data) {
         to: data.from,
         sdp: pc.localDescription,
       });
+      log("answer送信完了");
       return;
     case "answer":
       await peers[data.from].pc.setRemoteDescription(data.sdp);
@@ -165,6 +163,7 @@ async function wsReceive(data) {
   }
 }
 
+// peerを作成してベースをpeersに設定する
 function createPeer(peerId) {
   const pc = new RTCPeerConnection(ICE);
   peers[peerId] = { pc, channel: null };
@@ -184,12 +183,31 @@ function createPeer(peerId) {
   return pc;
 }
 
+// channelを設定し、channelのイベントハンドラを設定する。
 function setupChannel(peerId, channel) {
   peers[peerId].channel = channel;
   
-  channel.onopen = () => log(`${peerId}とP2P接続を開始しました`);
+  channel.onopen = () => {
+    log(`${peerId}とP2P接続を開始しました`);
+    document.getElementById("send-text-btn").disabled = false;
+  }
   channel.onmessage = (e) => log(`P2P受信(from:${peerId}): ${e.data}`);
 }
+
+function sendToAll(data) {
+  const text = JSON.stringify(data);
+  for (const peer of Object.values(peers)) {
+    if (peers.channel && peer.channel.readyState === "open")
+      peer.channel.send(text);
+  }
+}
+
+function sendToOne(to, data) {
+  const channel = peers[to]?.channel;
+  if (channel && channel.readyState === "open")
+    channel.send(JSON.stringify(data));
+}
+
 
 async function waitWsOpen() {
   if (!ws)
