@@ -2,24 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <title>Signal</title>
-    <style>
-      #message-container-div {
-        display: flex;
-        flex-direction: column;
-      }
-      
-      .message-span {
-        padding: 2px;
-        border: 1px solid green;
-        border-radius: 3px;
-        margin: 2px 2px;
-      }
-      .message-span[data-me="true"] {
-        border: 1px solid blue;
-        margin: 2px 2px 2px auto;
-      }
-    </style>
+    <title>Signal(P2P)</title>
   </head>
   <body>
     <h1>Signal</h1>
@@ -29,7 +12,6 @@
       <input type="text" id="send-text-inp" placeholder="送信するテキストを入力..." required>
       <input type="submit" id="send-text-btn" value="送信" disabled>
     </form>
-    <div id="message-container-div"></div>
     <script type="module">
 function log(text, isConsole=true) {
   if (isConsole) console.log(text);
@@ -46,11 +28,13 @@ const peers = {}; // cid -> { pc, channel }
 // wsで届いたシグナルを順番に処理するための列
 let queue = Promise.resolve();
 
+// ====================
+//  サーバーを起こす
+// ====================
 async function wakeServer() {
-  
   let isTimeout = false;
   let isSuccess = false;
-  
+  // 途中で止めるためabortcontrollerを使う
   const controller = new AbortController();
   const stopRepeatTimerId = setTimeout(() => {
     controller.abort();
@@ -93,12 +77,18 @@ async function wakeServer() {
   return isSuccess;
 }
 
+// ====================
+//  サーバーからcid,tokenをもらう。tokenは cid.◯◯~~~ という形式
+// ====================
 async function getCidAndToken() {
   const res = await fetch(`https://${SERVER}/api/cid`, { method: "POST" });
   const { cid, token } = await res.json();
   return { cid, token };
 }
 
+// ====================
+//  指定したroomに指定のpasswordで入室する。mode:join||open
+// ====================
 async function joinRoom(token, room, password=null, mode="") {
   const query = new URLSearchParams({ token, mode });
   if (password)
@@ -114,6 +104,9 @@ async function joinRoom(token, room, password=null, mode="") {
   ws.onclose = () => log("サーバーと切断されました(P2P接続は続きます)。");
 }
 
+// ====================
+//  wsで受け取った通信
+// ====================
 async function wsReceive(data) {
   switch (data.type) {
     case "pong":
@@ -123,6 +116,7 @@ async function wsReceive(data) {
       const ss = String(now.getSeconds()).padStart(2, '0');
       
       return;
+    // P2Pを接続するための、(元からいた方が)offer作成をする。
     case "new_peer":
       const pc = createPeer(data.id);
       setupChannel(data.id, pc.createDataChannel("chat"));
@@ -142,9 +136,11 @@ async function wsReceive(data) {
     return;
   
   switch (data.kind) {
+    // 通信経路設定
     case "ice":
       await peers[data.from]?.pc.addIceCandidate(data.candidate);
       return;
+    // offerを受け取る(新規参加の方)
     case "offer":
       const pc = createPeer(data.from);
       await pc.setRemoteDescription(data.sdp);
@@ -157,6 +153,7 @@ async function wsReceive(data) {
       });
       log("answer送信完了");
       return;
+    // answerを受け取ったとき(元からいた方)
     case "answer":
       await peers[data.from].pc.setRemoteDescription(data.sdp);
       return;
@@ -194,6 +191,9 @@ function setupChannel(peerId, channel) {
   channel.onmessage = (e) => p2pReceive(JSON.parse(e.data));
 }
 
+// ====================
+//  P2Pでデータを受け取ったとき。受け取ったデータ自体は文字列(JSON.parse(data)などを行って)。
+// ====================
 function p2pReceive(data) {
   console.log(data);
   // log(`P2P受信(from:${peerId}): ${e.data}`);
@@ -207,6 +207,9 @@ function p2pReceive(data) {
   }
 }
 
+// ====================
+//  P2Pで接続している全員に送信。dataは辞書型で。
+// ====================
 function sendToAll(data) {
   const text = JSON.stringify(data);
   for (const to of Object.keys(peers)) {
@@ -218,6 +221,9 @@ function sendToAll(data) {
   }
 }
 
+// ====================
+//  指定したcid(to)へ辞書型のdataを送る。
+// ====================
 function sendToOne(to, data) {
   const channel = peers[to]?.channel;
   if (channel && channel.readyState === "open") {
@@ -226,11 +232,15 @@ function sendToOne(to, data) {
   }
 }
 
+// ====================
+//  送信ボタンを押した時の処理。ページのリロードはしないようになっている。
+// ====================
 document.getElementById('send-text-btn').addEventListener('click', (e) => {
   e.preventDefault();
   sendToAll({ from: cid, kind: "ping", t: Date.now() });
 });
 
+// wsが開くまで待機
 async function waitWsOpen() {
   if (!ws)
     return false;
