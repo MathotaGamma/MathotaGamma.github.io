@@ -202,9 +202,11 @@ function createPeer(peerId) {
 function setupChannel(peerId, channel) {
   peers[peerId].channel = channel;
   
-  channel.onopen = () => {
+  channel.onopen = async () => {
     log(`${peerId}とP2P接続を開始しました`);
     document.getElementById("send-text-btn").disabled = false;
+    const { local: localRoute, remote: remoteRoute } = await getRoute(peerId);
+    log(`接続...自分:${localRoute} 相手:${remoteRoute}`);
   }
   channel.onmessage = (e) => p2pReceive(JSON.parse(e.data));
 }
@@ -248,6 +250,36 @@ function sendToOne(to, data) {
     channel.send(JSON.stringify(data));
     log(`P2Pで${to}に送信しました`);
   }
+}
+
+async function getRoute(peerId) {
+  const pc = peers[peerId]?.pc;
+  if (!pc)
+    return;
+  
+  const stats = await pc.getStats();
+  let pair = null;
+  
+  for (let r of stats) {
+    if (r.type === "transport" && r.selectedCandidatePairId)
+      pair = stats.get(r.selectedCandidatePairId);
+  }
+  
+  // transportの情報がないブラウザ用
+  for (let r of stats) {
+    if (r.type === "candidate-pair" && (r.selected || (r.nominated && r.state === "succeeded")))
+      pair = r;
+  }
+  
+  if (!pair) {
+    log('経路を取得できませんでした');
+    return;
+  }
+  
+  const local = state.get(pair.localCandidateId);
+  const remote = state.get(pair.remoteCandidateId);
+  
+  return { local, remote };
 }
 
 // ====================
