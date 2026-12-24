@@ -22,29 +22,31 @@ function log(text, isConsole=true) {
 const SERVER = "signaling-server-dman.onrender.com";
 const TURN_USERNAME = "bd1258a330fddaaa5206f554";
 const TURN_CREDENTIAL = "rgaWsgVofoDJspXn";
-const ICE = {
-  iceServers: [
-    {
-      urls: "stun:stun.l.google.com:19302"
-    },
-    {
-      urls: [
-        "turn:global.relay.metered.ca:80",
-        "turn:global.relay.metered.ca:80?transport=tcp",
-        "turn:global.relay.metered.ca:443",
-        "turns:global.relay.metered.ca:443?transport=tcp"
-      ],
-      username: TURN_USERNAME,
-      credential: TURN_CREDENTIAL
-    }
-  ]
+const ENABLE_TURN = false;
+const STUN_SERVER = { urls: "stun:stun.l.google.com:19302" };
+const TURN_SERVER = {
+  urls: [
+    "turn:global.relay.metered.ca:80",
+    "turn:global.relay.metered.ca:80?transport=tcp",
+    "turn:global.relay.metered.ca:443",
+    "turns:global.relay.metered.ca:443?transport=tcp"
+  ],
+  username: TURN_USERNAME,
+  credential: TURN_CREDENTIAL
 };
+const ICE = ENABLE_TURN
+             ? { iceServers: [ STUN_SERVER, TURN_SERVER ] }
+             : { iceServers: [ STUN_SERVER ] };
 
 let ws = null;
 let cid = null;
 const peers = {}; // cid -> { pc, channel }
 // wsで届いたシグナルを順番に処理するための列
 let queue = Promise.resolve();
+
+// wsとの再接続用
+let shouldReconnect = true;
+let isReconnecting = false;
 
 // ====================
 //  サーバーを起こす
@@ -119,7 +121,10 @@ async function joinRoom(token, room, password=null, mode="") {
     // キューに受信データ処理を追加
     queue = queue.then(() => wsReceive(receiveData)).catch(console.error);
   }
-  ws.onclose = () => log("サーバーと切断されました(P2P接続は続きます)。");
+  ws.onclose = () => {
+    log("サーバーと切断されました(P2P接続は続きます)。");
+    wsReconnect();
+  }
 }
 
 // ====================
@@ -137,10 +142,23 @@ async function wsReceive(data) {
     // P2Pを接続するための、(元からいた方が)offer作成をする。
     case "new_peer":
       const pc = createPeer(data.id);
-      setupChannel(data.id, pc.createDataChannel("chat"));
+      // 送信の順番を保持し、送れるまで再送する。
+      // const createdDataChannel = pc.createDataChannel("chat");
+      // 古い通信は消去し、再送しない。
+      const createdDataChannel = pc.createDataChannel("chat", { ordered: false, maxRetransmits: 0 })
+      setupChannel(data.id, createdDataChannel);
       await pc.setLocalDescription(await pc.createOffer());
       wsSend({from: cid, to: data.id, kind: "offer", sdp: pc.localDescription });
       log('offer送信完了');
+      return;
+    // 同じcidの接続に置き換えられた場合などは、再接続を繰り返さない
+    case "left":
+      shouldReconnect = false;
+      return;
+    case "error":
+      log(`サーバーのエラー: ${data.message}`);
+      if (data.code !== "invalid_token")
+        shouldReconnect = false;
       return;
     
   }
@@ -180,6 +198,7 @@ async function wsReceive(data) {
 
 // peerを作成してベースをpeersに設定する
 function createPeer(peerId) {
+  peers[peerId]?.pc.close();
   const pc = new RTCPeerConnection(ICE);
   peers[peerId] = { pc, channel: null };
   pc.onicecandidate = (e) => {
@@ -195,7 +214,31 @@ function createPeer(peerId) {
   // offerを受け取った側はここで受け取る
   pc.ondatachannel = (e) => setupChannel(peerId, e.channel);
   
+  // 接続状態が変わった場合(=切断など)
+  pc.onconnectionstatechange = () => {
+    log(ENABLE_TURN ? "接続に失敗しました。TURNの認証情報を確認してください。" : "直接接続に失敗しました。同じWi-Fiで試してください。");
+    // disconnectedは自然に復帰することがあるので、ここでは削除しない
+    if (pc.connectionState === "failed")
+      removePeer(peerId, pc);
+  };
+  
   return pc;
+}
+
+// 切断した相手を削除する
+function removePeer(peerId, pc) {
+  const peer = peers[peerId];
+  // すでに削除済みか、作り直された接続なら何もしない
+  if (!peer || peer.pc !== pc)
+    return;
+  delete peers[peerId];
+  pc.close();
+  
+  // openしている接続が存在するか確認
+  const isAnyOpen = Object.values(peers)
+    .some((p) => p.channel?.readyState === "open");
+  document.getElementById("send-text-btn").disabled = !isAnyOpen;
+  log(`${peerId}とのP2P接続が切断されました`);
 }
 
 // channelを設定し、channelのイベントハンドラを設定する。
@@ -217,6 +260,10 @@ function setupChannel(peerId, channel) {
       });
   }
   channel.onmessage = (e) => p2pReceive(JSON.parse(e.data));
+  
+  // 切断のイベントハンドラー
+  const pc = peers[peerId].pc;
+  channel.onclose = () => removePeer(peerId, pc);
 }
 
 // ====================
@@ -313,6 +360,8 @@ document.getElementById('send-text-btn').addEventListener('click', (e) => {
   sendToAll({ from: cid, kind: "ping", t: Date.now() });
 });
 
+// ========== WS処理 ==========
+
 // wsが開くまで待機(最大3秒)
 function waitWsOpen() {
   return new Promise((resolve) => {
@@ -341,6 +390,46 @@ function wsSend(data) {
     ws.send(JSON.stringify(data));
   else
     log(`wsでの送信に失敗しました。wsの存在: ${!!ws}${ws ? `, wsのreadyState: ${ws.readyState}` : ""}`);
+}
+
+async function wsReconnect() {
+  if (!shouldReconnect || isReconnecting)
+    return;
+  isReconnecting = true;
+  log("サーバーとの再接続を試みています。");
+  
+  while (shouldReconnect) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      if (!(await wakeServer()))
+        continue;
+      
+      let token = sessionStorage.getItem('test/life-shave/signal/_token');
+      const query = new URLSearchParams({ token });
+      const res = await fetch(`https://${SERVER}/api/token/verify?${query}`);
+      
+      // サーバーの再起動でtokenが無効になった場合は取り直す
+      if (!(await res.json()).valid) {
+        ({ cid, token } = await getCidAndToken());
+        sessionStorage.setItem('test/life-shave/signal/_token', token);
+      }
+      
+      await joinRoom(token, 1234);
+      if (await waitWsOpen()) {
+        log("サーバーに再接続しました。");
+        break;
+      }
+      
+      // 開けなかった接続は破棄してから再試行する
+      ws.onclose = null;
+      ws.onmessage = null;
+      ws.close();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  
+  isReconnecting = false;
 }
 
 
