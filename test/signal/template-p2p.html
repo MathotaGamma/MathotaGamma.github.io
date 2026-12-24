@@ -202,11 +202,19 @@ function createPeer(peerId) {
 function setupChannel(peerId, channel) {
   peers[peerId].channel = channel;
   
-  channel.onopen = async () => {
+  channel.onopen = () => {
     log(`${peerId}とP2P接続を開始しました`);
     document.getElementById("send-text-btn").disabled = false;
-    const { local: localRoute, remote: remoteRoute } = await getRoute(peerId);
-    log(`接続...自分:${localRoute} 相手:${remoteRoute}`);
+    getRoute(peerId)
+      .then((ret) => {
+        if (!ret)
+          return;
+        const { local, remote } = ret;
+        log(`接続...自分:${local?.candidateType} 相手:${remote?.candidateType}`);
+      })
+      .catch((err) => {
+        log(err.message);
+      });
   }
   channel.onmessage = (e) => p2pReceive(JSON.parse(e.data));
 }
@@ -253,6 +261,21 @@ function sendToOne(to, data) {
 }
 
 async function getRoute(peerId) {
+  /*
+    値	        正式名称	            内容
+    host	Host	            端末自身のネットワークアドレス
+    srflx	Server Reflexive    STUNやTURNサーバーから見えた、NATの外側のアドレス
+    prflx	Peer Reflexive	    接続確認中に、相手から見えて初めて分かったアドレス
+    relay	Relayed	            TURNサーバーの中継用アドレス
+  */
+  /*
+    自分と相手両方srflx
+      自分 ⇄ 相手
+    自分がsrflx,相手がrelay (反対も同じ)
+      自分 ⇄ TURN ⇄ 相手
+    自分と相手両方relay
+      自分 ⇄ TURN ⇄ TURN ⇄ 相手
+  */
   const pc = peers[peerId]?.pc;
   if (!pc)
     return;
@@ -260,13 +283,13 @@ async function getRoute(peerId) {
   const stats = await pc.getStats();
   let pair = null;
   
-  for (let r of stats) {
+  for (let r of stats.values()) {
     if (r.type === "transport" && r.selectedCandidatePairId)
       pair = stats.get(r.selectedCandidatePairId);
   }
   
   // transportの情報がないブラウザ用
-  for (let r of stats) {
+  for (let r of stats.values()) {
     if (r.type === "candidate-pair" && (r.selected || (r.nominated && r.state === "succeeded")))
       pair = r;
   }
@@ -276,8 +299,8 @@ async function getRoute(peerId) {
     return;
   }
   
-  const local = state.get(pair.localCandidateId);
-  const remote = state.get(pair.remoteCandidateId);
+  const local = stats.get(pair.localCandidateId);
+  const remote = stats.get(pair.remoteCandidateId);
   
   return { local, remote };
 }
@@ -290,31 +313,27 @@ document.getElementById('send-text-btn').addEventListener('click', (e) => {
   sendToAll({ from: cid, kind: "ping", t: Date.now() });
 });
 
-// wsが開くまで待機
-async function waitWsOpen() {
-  if (!ws)
-    return false;
-  let ok = ws.readyState === WebSocket.OPEN;
-  const controller = new AbortController();
-  const stopRepeatTimerId = setTimeout(() => {
-    controller.abort();
-  }, 3000);
-  while(!ok && !controller.signal.aborted) {
-    ok = ws.readyState === WebSocket.OPEN;
-    await new Promise((resolve) => {
-      let timerId;
-      const onAbort = () => {
-        clearTimeout(timerId);
-        resolve();
-      }
-      timerId = setTimeout(() => {
-        controller.signal.removeEventListener('abort', onAbort);
-        resolve();
-      }, 1000);
-      controller.signal.addEventListener('abort', onAbort, { once: true });
-    });
-  }
-  return ok;
+// wsが開くまで待機(最大3秒)
+function waitWsOpen() {
+  return new Promise((resolve) => {
+    if (!ws)
+      return resolve(false);
+    if (ws.readyState === WebSocket.OPEN)
+      return resolve(true);
+    
+    const done = (ok) => {
+      clearTimeout(timerId);
+      ws.removeEventListener('open', onOpen);
+      ws.removeEventListener('close', onClose);
+      resolve(ok);
+    };
+    const onOpen = () => done(true);
+    const onClose = () => done(false);
+    const timerId = setTimeout(() => done(false), 3000);
+    
+    ws.addEventListener('open', onOpen);
+    ws.addEventListener('close', onClose);
+  });
 }
 
 function wsSend(data) {
