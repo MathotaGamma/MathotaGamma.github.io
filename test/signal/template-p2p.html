@@ -214,12 +214,13 @@ function createPeer(peerId) {
   // offerを受け取った側はここで受け取る
   pc.ondatachannel = (e) => setupChannel(peerId, e.channel);
   
-  // 接続状態が変わった場合(=切断など)
+  // 接続状態が変わった場合
   pc.onconnectionstatechange = () => {
-    log(ENABLE_TURN ? "接続に失敗しました。TURNの認証情報を確認してください。" : "直接接続に失敗しました。同じWi-Fiで試してください。");
     // disconnectedは自然に復帰することがあるので、ここでは削除しない
-    if (pc.connectionState === "failed")
+    if (pc.connectionState === "failed") {
+      log(ENABLE_TURN ? "接続に失敗しました。TURNの認証情報を確認してください。" : "直接接続に失敗しました。同じWi-Fiで試してください。");
       removePeer(peerId, pc);
+    }
   };
   
   return pc;
@@ -331,14 +332,18 @@ async function getRoute(peerId) {
   let pair = null;
   
   for (let r of stats.values()) {
-    if (r.type === "transport" && r.selectedCandidatePairId)
+    if (r.type === "transport" && r.selectedCandidatePairId) {
       pair = stats.get(r.selectedCandidatePairId);
+      break;
+    }
   }
   
   // transportの情報がないブラウザ用
   for (let r of stats.values()) {
-    if (r.type === "candidate-pair" && (r.selected || (r.nominated && r.state === "succeeded")))
+    if (r.type === "candidate-pair" && (r.selected || (r.nominated && r.state === "succeeded"))) {
       pair = r;
+      break;
+    }
   }
   
   if (!pair) {
