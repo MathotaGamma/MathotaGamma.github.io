@@ -20,7 +20,25 @@ function log(text, isConsole=true) {
 
 
 const SERVER = "signaling-server-dman.onrender.com";
-const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+const TURN_USERNAME = "bd1258a330fddaaa5206f554";
+const TURN_CREDENTIAL = "rgaWsgVofoDJspXn";
+const ICE = {
+  iceServers: [
+    {
+      urls: "stun:stun.l.google.com:19302"
+    },
+    {
+      urls: [
+        "turn:global.relay.metered.ca:80",
+        "turn:global.relay.metered.ca:80?transport=tcp",
+        "turn:global.relay.metered.ca:443",
+        "turns:global.relay.metered.ca:443?transport=tcp"
+      ],
+      username: TURN_USERNAME,
+      credential: TURN_CREDENTIAL
+    }
+  ]
+};
 
 let ws = null;
 let cid = null;
