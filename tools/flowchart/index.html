@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <title>フローチャートエディタ v2</title>
+    <style>
+      :root {
+        --bg: #eef3f6;
+        --dot: #b9c9d3;
+        --ink: #16313f;
+        --panel: #ffffff;
+        --accent: #0a7c86;
+        color-scheme: light;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html, body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        font-family: system-ui, sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+      }
+      header {
+        display: flex;
+        gap: 6px;
+        padding: 8px;
+        flex-wrap: wrap;
+        background: var(--panel);
+        border-bottom: 2px solid var(--ink);
+      }
+      button {
+        flex: none;
+        padding: 8px 12px;
+        font-size: 14px;
+        color: var(--ink);
+        background: var(--panel);
+        border: 1.5px solid var(--ink);
+        border-radius: 6px;
+      }
+      button:active {
+        background: var(--accent);
+        color: #fff;
+      }
+      details {
+        position: relative;
+      }
+      summary {
+        padding: 8px 12px;
+        font-size: 14px;
+        list-style: none;
+        border: 1.5px solid var(--ink);
+        border-radius: 6px;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      .menu {
+        position: absolute;
+        z-index: 2;
+        top: calc(100% + 4px);
+        display: grid;
+        gap: 4px;
+        width: max-content;
+        max-height: 70vh;
+        overflow-y: auto;
+        padding: 6px;
+        background: var(--panel);
+        border: 2px solid var(--ink);
+        border-radius: 8px;
+      }
+      .menu button {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .menu svg .shape {
+        stroke-width: 6;
+      }
+      #board {
+        flex: 1;
+        width: 100%;
+        min-height: 0;
+        touch-action: none;
+      }
+      .shape {
+        fill: #fff;
+        stroke: var(--ink);
+        stroke-width: 2;
+      }
+      .selected .shape {
+        stroke: var(--accent);
+        stroke-width: 4;
+      }
+      text {
+        fill: var(--ink);
+        font-size: 14px;
+        text-anchor: middle;
+        dominant-baseline: central;
+        pointer-events: none;
+      }
+      .edge {
+        fill: none;
+        stroke: var(--ink);
+        stroke-width: 2;
+      }
+      .edge.selected {
+        stroke: var(--accent);
+        stroke-width: 4;
+      }
+      .hit {
+        fill: none;
+        stroke: transparent;
+        stroke-width: 20;
+      }
+      .port {
+        fill: var(--accent);
+        stroke: #fff;
+        stroke-width: 2;
+      }
+      .label {
+        paint-order: stroke;
+        stroke: var(--bg);
+        stroke-width: 5px;
+      }
+      dialog {
+        width: min(90vw, 360px);
+        border: 2px solid var(--ink);
+        border-radius: 8px;
+      }
+      textarea {
+        width: 100%;
+        font-size: 16px;
+        margin-bottom: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <details>
+        <summary>図形 ▾</summary>
+        <div id="shapes" class="menu"></div>
+      </details>
+      <details>
+        <summary>スイムレーン ▾</summary>
+        <div class="menu">
+          <button id="laneAdd">レーンを追加</button>
+          <button id="laneDir">縦／横を切替</button>
+          <button id="lanePrev">選択レーンを前へ</button>
+          <button id="laneNext">選択レーンを後へ</button>
+        </div>
+      </details>
+      <button id="edit">文字編集</button>
+      <button id="del">削除</button>
+      <button id="undo">元に戻す</button>
+      <button id="redo">やり直し</button>
+      <button id="fit">全体表示</button>
+      <details>
+        <summary>保存 ▾</summary>
+        <div class="menu">
+          <button id="png">画像 (PNG)</button>
+          <button id="svgout">画像 (SVG)</button>
+          <button id="save">JSON</button>
+        </div>
+      </details>
+      <button id="load">開く</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </header>
+    <svg id="board">
+      <defs>
+        <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+          <circle cx="1" cy="1" r="1" fill="#b9c9d3"/>
+        </pattern>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+          <path d="M0 0L10 5L0 10z" fill="#16313f"/>
+        </marker>
+      </defs>
+      <g id="world">
+        <rect id="bg" x="-10000" y="-10000" width="20000" height="20000" fill="url(#grid)"/>
+        <g id="lanes"></g>
+        <g id="edges"></g>
+        <g id="nodes"></g>
+        <path id="temp" class="edge" stroke-dasharray="6 4"/>
+      </g>
+    </svg>
+    <dialog id="dlg">
+      <form method="dialog">
+        <textarea id="input" rows="3"></textarea>
+        <button value="ok">決定</button>
+        <button value="cancel">キャンセル</button>
+      </form>
+    </dialog>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const board = $('board');
+      const KEY = 'flowchart_editor';
+      const W = 140;
+      const H = 60;
+      const DIRS = { t: [0, -1], r: [1, 0], b: [0, 1], l: [-1, 0] };
+      const view = { x: 0, y: 0, k: 1 };
+      const pointers = new Map();
+      let data = { nodes: [], edges: [], lanes: [], vertical: true, laneStart: 0 };
+      let exporting = false;
+      const HEAD = () => data.vertical ? 40 : 120;
+      const AXIS = () => data.vertical ? 'x' : 'y';
+      const SHAPES = { terminal: '開始/終了', process: '処理', decision: '分岐', io: '入出力', document: '書類', subroutine: '定義済み処理', database: 'データベース' };
+      const normalize = (d) => ({ lanes: [], vertical: true, laneStart: 0, ...d });
+      let selected = null;
+      let drag = null;
+      let lastTap = { id: null, time: 0 };
+      let undoStack = [];
+      let redoStack = [];
+
+      const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const snap = (v) => Math.round(v / 10) * 10;
+      const find = (id) => [...data.nodes, ...data.edges, ...data.lanes].find((v) => v.id === id);
+      const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+      function port(node, side) {
+        return [node.x + DIRS[side][0] * W / 2, node.y + DIRS[side][1] * H / 2];
+      }
+
+      function curve(a, sideA, b, sideB) {
+        const d = Math.max(40, Math.hypot(b[0] - a[0], b[1] - a[1]) / 3);
+        const c1 = [a[0] + DIRS[sideA][0] * d, a[1] + DIRS[sideA][1] * d];
+        const c2 = sideB ? [b[0] + DIRS[sideB][0] * d, b[1] + DIRS[sideB][1] * d] : b;
+        return { d: `M${a} C${c1} ${c2} ${b}`, mid: [0, 1].map((i) => (a[i] + 3 * c1[i] + 3 * c2[i] + b[i]) / 8) };
+      }
+
+      function shape(type) {
+        const x = W / 2;
+        const y = H / 2;
+        if (type === 'decision') return `<polygon class="shape" points="0,${-y} ${x},0 0,${y} ${-x},0"/>`;
+        if (type === 'io') return `<polygon class="shape" points="${-x + 15},${-y} ${x + 10},${-y} ${x - 15},${y} ${-x - 10},${y}"/>`;
+        if (type === 'document') return `<path class="shape" d="M${-x} ${-y}H${x}V${y - 8}C${x / 2} ${y - 24} ${-x / 2} ${y + 12} ${-x} ${y - 4}Z"/>`;
+        if (type === 'subroutine') return `<rect class="shape" x="${-x}" y="${-y}" width="${W}" height="${H}"/><path class="shape" d="M${-x + 12} ${-y}V${y}M${x - 12} ${-y}V${y}"/>`;
+        if (type === 'database') return `<path class="shape" d="M${-x} ${-y + 8}A${x} 8 0 0 1 ${x} ${-y + 8}V${y - 8}A${x} 8 0 0 1 ${-x} ${y - 8}Z"/><path class="shape" style="fill:none" d="M${-x} ${-y + 8}A${x} 8 0 0 0 ${x} ${-y + 8}"/>`;
+        return `<rect class="shape" x="${-x}" y="${-y}" width="${W}" height="${H}" rx="${type === 'terminal' ? y : 4}"/>`;
+      }
+
+      function label(str) {
+        const lines = str.split('\n');
+        return `<text>${lines.map((s, i) => `<tspan x="0" y="${(i - (lines.length - 1) / 2) * 18}">${esc(s)}</tspan>`).join('')}</text>`;
+      }
+
+      function applyView() {
+        $('world').setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
+      }
+
+      function laneBoxes() {
+        let pos = data.laneStart;
+        return data.lanes.map((lane) => {
+          const box = { lane, from: pos, to: pos + lane.size };
+          pos = box.to;
+          return box;
+        });
+      }
+
+      function crossRange() {
+        const v = data.nodes.map((n) => data.vertical ? n.y : n.x);
+        const pad = data.vertical ? 60 : 110;
+        const start = Math.min(0, ...v.map((c) => c - pad)) - HEAD();
+        return [start, Math.max(start + 600, ...v.map((c) => c + pad + 40))];
+      }
+
+      function renderLanes() {
+        const [start, stop] = crossRange();
+        const head = HEAD();
+        $('lanes').innerHTML = laneBoxes().map(({ lane, from, to }) => {
+          const size = to - from;
+          const [x, y, w, h] = data.vertical ? [from, start, size, stop - start] : [start, from, stop - start, size];
+          const [hw, hh] = data.vertical ? [size, head] : [head, size];
+          const grip = data.vertical ? [to - 12, start, 24, head] : [start, to - 12, head, 24];
+          const mark = data.vertical ? [to, start + head / 2] : [start + head / 2, to];
+          const sel = lane.id === selected && !exporting ? ' selected' : '';
+          const handle = exporting ? '' : `<circle class="port" cx="${mark[0]}" cy="${mark[1]}" r="8"/><rect data-resize="1" x="${grip[0]}" y="${grip[1]}" width="${grip[2]}" height="${grip[3]}" fill="transparent"/>`;
+          return `<g data-id="${lane.id}">
+            <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="#16313f" stroke-width="1.5" pointer-events="none"/>
+            <rect class="shape${sel}" x="${x}" y="${y}" width="${hw}" height="${hh}" style="fill:#d5e8ea"/>
+            <text x="${x + hw / 2}" y="${y + hh / 2}">${esc(lane.text)}</text>
+            ${handle}
+          </g>`;
+        }).join('');
+      }
+
+      function shiftNodes(limit, delta) {
+        data.nodes.forEach((n) => {
+          if (n[AXIS()] >= limit) n[AXIS()] += delta;
+        });
+      }
+
+      function moveLane(step) {
+        const i = data.lanes.findIndex((l) => l.id === selected);
+        const j = i + step;
+        if (i < 0 || j < 0 || j >= data.lanes.length) return;
+        change(() => {
+          const boxes = laneBoxes();
+          const a = boxes[Math.min(i, j)];
+          const b = boxes[Math.max(i, j)];
+          data.nodes.forEach((n) => {
+            const p = n[AXIS()];
+            if (p >= a.from && p < a.to) n[AXIS()] += b.lane.size;
+            else if (p >= b.from && p < b.to) n[AXIS()] -= a.lane.size;
+          });
+          [data.lanes[i], data.lanes[j]] = [data.lanes[j], data.lanes[i]];
+        });
+      }
+
+      function bounds() {
+        const xs = data.nodes.flatMap((n) => [n.x - W / 2 - 10, n.x + W / 2 + 10]);
+        const ys = data.nodes.flatMap((n) => [n.y - H / 2, n.y + H / 2]);
+        if (data.lanes.length) {
+          const boxes = laneBoxes();
+          const along = [data.laneStart, boxes[boxes.length - 1].to];
+          (data.vertical ? xs : ys).push(...along);
+          (data.vertical ? ys : xs).push(...crossRange());
+        }
+        if (!xs.length) return null;
+        const x = Math.min(...xs) - 40;
+        const y = Math.min(...ys) - 40;
+        return { x, y, w: Math.max(...xs) + 40 - x, h: Math.max(...ys) + 40 - y };
+      }
+
+      function render() {
+        renderLanes();
+        $('edges').innerHTML = data.edges.map((e) => {
+          const a = find(e.from);
+          const b = find(e.to);
+          const c = curve(port(a, e.fromSide), e.fromSide, port(b, e.toSide), e.toSide);
+          return `<g data-id="${e.id}">
+            <path class="edge ${e.id === selected ? 'selected' : ''}" d="${c.d}" marker-end="url(#arrow)"/>
+            <path class="hit" d="${c.d}"/>
+            <text class="label" x="${c.mid[0]}" y="${c.mid[1]}">${esc(e.text)}</text>
+          </g>`;
+        }).join('');
+        $('nodes').innerHTML = data.nodes.map((n) => {
+          const ports = n.id !== selected ? '' : Object.keys(DIRS).map((s) => {
+            const x = DIRS[s][0] * (W / 2 + 14);
+            const y = DIRS[s][1] * (H / 2 + 14);
+            return `<circle class="port" data-port="${s}" cx="${x}" cy="${y}" r="11"/>`;
+          }).join('');
+          return `<g data-id="${n.id}" class="${n.id === selected ? 'selected' : ''}" transform="translate(${n.x} ${n.y})">
+            ${shape(n.type)}${label(n.text)}${ports}
+          </g>`;
+        }).join('');
+      }
+
+      function store() {
+        try {
+          localStorage.setItem(KEY, JSON.stringify(data));
+        } catch (e) {}
+      }
+
+      function commit(before) {
+        if (before === JSON.stringify(data)) return;
+        undoStack.push(before);
+        redoStack = [];
+        store();
+      }
+
+      function change(fn) {
+        const before = JSON.stringify(data);
+        fn();
+        commit(before);
+        render();
+      }
+
+      function history(from, to) {
+        if (!from.length) return;
+        to.push(JSON.stringify(data));
+        data = normalize(JSON.parse(from.pop()));
+        selected = null;
+        store();
+        render();
+      }
+
+      function toWorld(x, y) {
+        const r = board.getBoundingClientRect();
+        return [(x - r.left - view.x) / view.k, (y - r.top - view.y) / view.k];
+      }
+
+      function zoom(cx, cy, factor) {
+        const r = board.getBoundingClientRect();
+        const k = Math.min(3, Math.max(0.2, view.k * factor));
+        const f = k / view.k;
+        view.x = cx - r.left - (cx - r.left - view.x) * f;
+        view.y = cy - r.top - (cy - r.top - view.y) * f;
+        view.k = k;
+        applyView();
+      }
+
+      function fit() {
+        const r = board.getBoundingClientRect();
+        const b = bounds();
+        if (!b) return;
+        view.k = Math.max(0.2, Math.min(1.5, r.width / b.w, r.height / b.h));
+        view.x = r.width / 2 - (b.x + b.w / 2) * view.k;
+        view.y = r.height / 2 - (b.y + b.h / 2) * view.k;
+        applyView();
+      }
+
+      function editText() {
+        const item = find(selected);
+        if (!item) return;
+        $('input').value = item.text;
+        $('dlg').returnValue = '';
+        $('dlg').showModal();
+      }
+
+      function remove() {
+        if (!selected) return;
+        change(() => {
+          const box = laneBoxes().find((b) => b.lane.id === selected);
+          if (box) {
+            shiftNodes(box.to, -box.lane.size);
+            data.lanes = data.lanes.filter((l) => l.id !== selected);
+          }
+          data.nodes = data.nodes.filter((n) => n.id !== selected);
+          data.edges = data.edges.filter((e) => e.id !== selected && e.from !== selected && e.to !== selected);
+          selected = null;
+        });
+      }
+
+      function download(name, content, type) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([content], { type }));
+        a.download = name;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }
+
+      board.addEventListener('pointerdown', (e) => {
+        board.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, [e.clientX, e.clientY]);
+        if (pointers.size === 2) {
+          if (drag && drag.before) commit(drag.before);
+          drag = { mode: 'pinch' };
+          $('temp').removeAttribute('d');
+          return;
+        }
+        if (pointers.size > 2) return;
+        const p = toWorld(e.clientX, e.clientY);
+        const group = e.target.closest('[data-id]');
+        const id = group ? group.dataset.id : null;
+        const side = e.target.dataset.port;
+        if (side) {
+          drag = { mode: 'link', id, side };
+          return;
+        }
+        selected = id;
+        if (e.target.dataset.resize) {
+          drag = { mode: 'resize', id, start: [e.clientX, e.clientY], before: JSON.stringify(data) };
+          render();
+          return;
+        }
+        const node = data.nodes.find((n) => n.id === id);
+        drag = { mode: node ? 'node' : 'pan', id, start: [e.clientX, e.clientY], moved: false };
+        if (node) {
+          drag.offset = [node.x - p[0], node.y - p[1]];
+          drag.before = JSON.stringify(data);
+        }
+        render();
+      });
+
+      board.addEventListener('pointermove', (e) => {
+        const prev = pointers.get(e.pointerId);
+        if (!prev) return;
+        const old = [...pointers.values()];
+        pointers.set(e.pointerId, [e.clientX, e.clientY]);
+        if (!drag) return;
+        if (drag.mode === 'pinch') {
+          if (pointers.size < 2) return;
+          const now = [...pointers.values()];
+          const dist = (v) => Math.hypot(v[0][0] - v[1][0], v[0][1] - v[1][1]);
+          const mid = (v) => [(v[0][0] + v[1][0]) / 2, (v[0][1] + v[1][1]) / 2];
+          view.x += mid(now)[0] - mid(old)[0];
+          view.y += mid(now)[1] - mid(old)[1];
+          zoom(...mid(now), dist(now) / (dist(old) || 1));
+          return;
+        }
+        const p = toWorld(e.clientX, e.clientY);
+        if (drag.mode === 'link') {
+          const a = port(find(drag.id), drag.side);
+          $('temp').setAttribute('d', curve(a, drag.side, p).d);
+          return;
+        }
+        if (drag.mode === 'resize') {
+          data = JSON.parse(drag.before);
+          const box = laneBoxes().find((b) => b.lane.id === drag.id);
+          const i = data.vertical ? 0 : 1;
+          const min = data.vertical ? 160 : 90;
+          const size = Math.max(min, snap(box.lane.size + ([e.clientX, e.clientY][i] - drag.start[i]) / view.k));
+          shiftNodes(box.to, size - box.lane.size);
+          box.lane.size = size;
+          render();
+          return;
+        }
+        if (!drag.moved && Math.hypot(e.clientX - drag.start[0], e.clientY - drag.start[1]) < 6) return;
+        drag.moved = true;
+        if (drag.mode === 'node') {
+          const node = find(drag.id);
+          node.x = snap(p[0] + drag.offset[0]);
+          node.y = snap(p[1] + drag.offset[1]);
+          render();
+        } else {
+          view.x += e.clientX - prev[0];
+          view.y += e.clientY - prev[1];
+          applyView();
+        }
+      });
+
+      function end(e) {
+        if (!pointers.delete(e.pointerId) || !drag) return;
+        if (drag.mode === 'link' && e.type === 'pointerup') {
+          const p = toWorld(e.clientX, e.clientY);
+          const target = data.nodes.find((n) => n.id !== drag.id && Math.abs(n.x - p[0]) < W / 2 + 20 && Math.abs(n.y - p[1]) < H / 2 + 20);
+          if (target) {
+            const dist = (s) => Math.hypot(port(target, s)[0] - p[0], port(target, s)[1] - p[1]);
+            const toSide = Object.keys(DIRS).sort((a, b) => dist(a) - dist(b))[0];
+            change(() => data.edges.push({ id: uid(), from: drag.id, fromSide: drag.side, to: target.id, toSide, text: '' }));
+          }
+        }
+        $('temp').removeAttribute('d');
+        if (drag.before) {
+          commit(drag.before);
+          render();
+        }
+        if (drag.id && !drag.moved && drag.mode !== 'link' && drag.mode !== 'resize' && e.type === 'pointerup') {
+          const now = Date.now();
+          if (lastTap.id === drag.id && now - lastTap.time < 350) editText();
+          lastTap = { id: drag.id, time: now };
+        }
+        if (pointers.size === 0) drag = null;
+      }
+
+      board.addEventListener('pointerup', end);
+      board.addEventListener('pointercancel', end);
+      board.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        zoom(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.002));
+      }, { passive: false });
+
+      function addNode(type) {
+        const r = board.getBoundingClientRect();
+        const p = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+        const node = { id: uid(), type, x: snap(p[0]), y: snap(p[1]), text: SHAPES[type] };
+        while (data.nodes.some((n) => n.x === node.x && n.y === node.y)) {
+          node.x += 20;
+          node.y += 20;
+        }
+        selected = node.id;
+        change(() => data.nodes.push(node));
+      }
+
+      Object.keys(SHAPES).forEach((type) => {
+        const btn = document.createElement('button');
+        btn.innerHTML = `<svg width="56" height="28" viewBox="-85 -38 170 76">${shape(type)}</svg>${SHAPES[type]}`;
+        btn.onclick = () => addNode(type);
+        $('shapes').appendChild(btn);
+      });
+
+      const menus = document.querySelectorAll('details');
+      document.addEventListener('pointerdown', (e) => {
+        menus.forEach((m) => {
+          if (!m.contains(e.target)) m.open = false;
+        });
+      });
+      menus.forEach((m) => {
+        m.querySelector('.menu').addEventListener('click', () => m.open = false);
+      });
+
+      $('laneAdd').onclick = () => {
+        const lane = { id: uid(), size: data.vertical ? 220 : 120, text: `レーン${data.lanes.length + 1}` };
+        change(() => {
+          if (!data.lanes.length) {
+            const v = data.nodes.map((n) => n[AXIS()]);
+            const pad = data.vertical ? 110 : 60;
+            data.laneStart = v.length ? Math.min(...v) - pad : 0;
+            if (v.length) lane.size = Math.max(lane.size, Math.max(...v) - Math.min(...v) + pad * 2);
+          }
+          data.lanes.push(lane);
+          selected = lane.id;
+        });
+        fit();
+      };
+      $('laneDir').onclick = () => {
+        change(() => {
+          const swap = { t: 'l', l: 't', b: 'r', r: 'b' };
+          const fx = data.vertical ? 0.5 : 2;
+          data.nodes.forEach((n) => {
+            [n.x, n.y] = [snap(n.y / fx), snap(n.x * fx)];
+          });
+          data.edges.forEach((e) => {
+            e.fromSide = swap[e.fromSide];
+            e.toSide = swap[e.toSide];
+          });
+          data.lanes.forEach((l) => l.size = Math.max(data.vertical ? 90 : 160, snap(l.size * fx)));
+          data.laneStart = snap(data.laneStart * fx);
+          data.vertical = !data.vertical;
+        });
+        fit();
+      };
+      $('lanePrev').onclick = () => moveLane(-1);
+      $('laneNext').onclick = () => moveLane(1);
+
+      $('dlg').addEventListener('close', () => {
+        if ($('dlg').returnValue === 'ok') change(() => find(selected).text = $('input').value);
+      });
+      $('edit').onclick = editText;
+      $('del').onclick = remove;
+      $('undo').onclick = () => history(undoStack, redoStack);
+      $('redo').onclick = () => history(redoStack, undoStack);
+      $('fit').onclick = fit;
+      $('save').onclick = () => download('flowchart.json', JSON.stringify(data, null, 2), 'application/json');
+      $('load').onclick = () => $('file').click();
+      $('file').onchange = async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        try {
+          const next = JSON.parse(await file.text());
+          if (!Array.isArray(next.nodes) || !Array.isArray(next.edges)) throw new Error();
+          change(() => data = normalize(next));
+          selected = null;
+          fit();
+        } catch (err) {
+          alert('読み込めないファイルです');
+        }
+        e.target.value = '';
+      };
+      function buildSvg() {
+        const b = bounds();
+        if (!b) return null;
+        const keep = selected;
+        selected = null;
+        exporting = true;
+        render();
+        const css = '.shape{fill:#fff;stroke:#16313f;stroke-width:2}.edge{fill:none;stroke:#16313f;stroke-width:2}.hit{fill:none}text{fill:#16313f;font:14px sans-serif;text-anchor:middle;dominant-baseline:central}.label{paint-order:stroke;stroke:#fff;stroke-width:5px}';
+        const body = ['lanes', 'edges', 'nodes'].map((id) => $(id).innerHTML).join('');
+        const text = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x} ${b.y} ${b.w} ${b.h}" width="${b.w}" height="${b.h}"><style>${css}</style>${board.querySelector('marker').parentNode.innerHTML.replace(/<pattern[\s\S]*?<\/pattern>/, '').replace(/^/, '<defs>')}</defs><rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#fff"/>${body}</svg>`;
+        exporting = false;
+        selected = keep;
+        render();
+        return { text, w: b.w, h: b.h };
+      }
+
+      $('svgout').onclick = () => {
+        const out = buildSvg();
+        if (out) download('flowchart.svg', out.text, 'image/svg+xml');
+      };
+      $('png').onclick = () => {
+        const out = buildSvg();
+        if (!out) return;
+        const img = new Image();
+        img.onload = () => {
+          const scale = Math.min(2, 4096 / Math.max(out.w, out.h));
+          const canvas = document.createElement('canvas');
+          canvas.width = out.w * scale;
+          canvas.height = out.h * scale;
+          canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob((blob) => download('flowchart.png', blob, 'image/png'), 'image/png');
+        };
+        img.onerror = () => alert('画像を作成できませんでした');
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(out.text);
+      };
+
+      window.addEventListener('keydown', (e) => {
+        if ($('dlg').open) return;
+        const key = e.key.toLowerCase();
+        if (key === 'delete' || key === 'backspace') remove();
+        if ((e.ctrlKey || e.metaKey) && key === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) history(redoStack, undoStack);
+          else history(undoStack, redoStack);
+        }
+      });
+
+      try {
+        const saved = JSON.parse(localStorage.getItem(KEY));
+        if (saved) data = normalize(saved);
+      } catch (e) {}
+      render();
+      fit();
+    </script>
+  </body>
+</html>
