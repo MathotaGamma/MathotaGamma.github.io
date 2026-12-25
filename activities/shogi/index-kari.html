@@ -276,7 +276,7 @@ async function wsReceive(data) {
     case "new_peer":
       if (isHost) {
         members[data.id] = data.count;
-        wsSend({ to: data.id, kind: "members", data: members });
+        wsSend({ kind: "members", data: members });
       }
       console.log(members);
       return;
