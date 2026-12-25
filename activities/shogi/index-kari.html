@@ -130,11 +130,7 @@ let queue = Promise.resolve();
 let shouldReconnect = true;
 let isReconnecting = false;
 
-// Hostになった場合、参加者につける番号を計算するためのカウント
-let userCount = 0;
-// 自分の番号 (1,2,...)
-let myIndex = -1;
-// 参加者の番号(cid -> userNum)
+// 参加者の番号(cid -> userIndex(1,2,...))
 let members = {};
 
 // ホストか
@@ -215,8 +211,6 @@ async function joinRoom(token, room, password=null, mode="") {
 function resetUserInfo() {
   // 再接続中でも一度リセット。
   isHost = false;
-  userCount = 0;
-  myIndex = -1;
   members = {};
 }
 
@@ -233,17 +227,16 @@ async function wsReceive(data) {
     case "host":
       // 元HostからHostが移ってきた場合
       isHost = data.id === cid;
-      if (isHost)
+      if (isHost) {
         log("あなたがホストになりました。");
-      
-      
+        
+      }
       
       return;
     case "new_peer":
       if (isHost) {
-        userCount++;
-        members[data.id] = userCount;
-        wsSend({ to: data.id, index: userCount });
+        members[data.id] = data.count;
+        wsSend({ to: data.id, kind: "members", data: members });
       }
       return;
     case "join":
@@ -257,9 +250,8 @@ async function wsReceive(data) {
           return;
         }
         
-        myIndex = 1;
         members[cid] = 1;
-        log(`あなたの番号は ${myIndex} です。`);
+        log(`あなたの番号は 1 です。`);
       } else {
         // メンバーで参加
         if (data.count == 1) {
@@ -275,6 +267,14 @@ async function wsReceive(data) {
     case "left":
       // 退室前に届く
       shouldReconnect = false;
+      return;
+    case "leave":
+      log(`${data.id} が退室しました。`);
+      
+      // userIndexの変更処理
+      delete members[data.id]
+      console.log(members);
+      
       return;
     case "error":
       log(`サーバーのエラー: ${data.message}`);
@@ -315,15 +315,17 @@ async function wsReceive(data) {
   }
   
   // 全員が実行
+  switch (data.kind) {
+    case "members":
+      members = data.data;
+      return;
+  }
   
   // 特定の対象が実行
   if (!data.to || data.to !== cid)
     return;
   switch (data.kind) {
-    case "answer_index":
-      myIndex = data.index;
-      log(`あなたの番号は ${myIndex} です。`);
-      return;
+    
   }
 }
 
