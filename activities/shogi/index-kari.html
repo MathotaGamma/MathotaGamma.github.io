@@ -130,6 +130,8 @@ let sessionId = 0;
 // pingのタイマーID
 let pingTimerId = null;
 
+let userNum = -1; // (!= members[cid]) 参加番号。0,1/2,3でグループ。
+
 // サーバーとの再接続用
 let shouldReconnect = true;
 let isReconnecting = false;
@@ -244,6 +246,7 @@ function resetUserInfo() {
   }
 
   isHost = false;
+  userNum = -1;
   members = {};
 }
 
