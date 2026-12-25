@@ -7,7 +7,7 @@
       html, body {
         margin: 0;
         padding: 0;
-        width: 100dvh;
+        width: 100dvw;
         height: 100dvh;
         overflow: hidden;
       }
@@ -23,15 +23,41 @@
       }
       
       header {
+        display: flex;
+        flex-direction: column;
         height: 30%;
+      }
+      
+      #log-div {
+        white-space: pre-line;
+      }
+      
+      .header-bottom-container-div {
+        display: flex;
+        flex-direction: row;
+        justify-content: space-between;
+        padding: 0px 10px;
+      }
+      
+      .header-right-div {
+        display: flex;
+        flex-direction: column;
+      }
+      
+      .header-right-div > form {
+        display: flex;
+        flex-direction: column;
+      }
+      
+      .header-right-div > form > * {
+        display: flex;
+        flex-direction: row;
+        justify-content: end;
       }
       
       main {
         flex: 1;
-        display: flex;
-        flex-direction: column;
         width: 100%;
-        height: 100%;
         display: grid;
         place-items: center;
       }
@@ -88,8 +114,19 @@
   <body>
     <header>
       <h1>Room | Shogi</h1>
-      <div id="log-div"></div>
-      <div id="rtt"></div>
+      <div class="header-bottom-container-div">
+        <div class="header-left-div">
+          <div id="log-div"></div>
+          <div id="rtt"></div>
+        </div>
+        <div class="header-right-div">
+          <form id="join-form">
+            <label>ROOM番号:<input type="text" inputmode="numeric" id="room-name-inp" maxlength="4" placeholder="ROOM番号(4桁の数字)" pattern="\d{4}" required /></label>
+            <label>名前:<input type="text" pattern="[a-zA-Z]+" id="user-name-inp" placeholder="あなたの名前を入力" required /></label>
+            <input type="submit" id="join-btn" value="参加" disabled />
+          </form>
+        </div>
+      </div>
     </header>
     <main>
       <div class="user-table">
@@ -116,21 +153,28 @@ const log = (text, isConsole=true) => {
 
 const errLog = (text, isConsole=true) => {
   if (isConsole) console.log(text);
-  document.getElementById('log-div').innerHTML = text;
+  document.getElementById('log-div').textContent = text;
 }
 
 const SERVER = "signaling-server-dman.onrender.com";
 let ws = null;
 let cid = null;
+let token = null;
 const peers = {}; // cid -> { pc, channel }
 // wsで届いたシグナルを順番に処理するための列
 let queue = Promise.resolve();
 // 接続の世代番号(増えると、古い接続の処理は無効になる)
 let sessionId = 0;
+// 再接続ループの世代番号
+let reconnectId = 0;
 // pingのタイマーID
 let pingTimerId = null;
 
 let userNum = -1; // (!= members[cid]) 参加番号。0,1/2,3でグループ。
+// room番号
+let roomName = null;
+// userネーム (※ ユーザーネーム表示はnames[cid]を使用してください！ (名前が被った際、変更後がnames[cid]))
+let userName = null;
 
 // サーバーとの再接続用
 let shouldReconnect = true;
@@ -138,9 +182,13 @@ let isReconnecting = false;
 
 // 参加者の番号(cid -> userIndex(1,2,...))
 let members = {};
+// 参加者の名前(cid -> name)
+let names = {};
 
 // ホストか
 let isHost = false;
+
+// ========== サーバーにアクセス ==========
 
 async function wakeServer() {
   
@@ -195,14 +243,40 @@ async function getCidAndToken() {
   return { cid, token };
 }
 
-async function joinRoom(token, room, password=null, mode="") {
+// ========== Room関連 ==========
+
+document.getElementById('join-form').onsubmit = (e) => {
+  e.preventDefault();
+
+  const room = document.getElementById('room-name-inp').value;
+  userName = document.getElementById('user-name-inp').value;
+
+  localStorage.setItem('/activities/shogi/_room-name-inp-value', room);
+  localStorage.setItem('/activities/shogi/_user-name-inp-value', userName);
+
+  // 実行中の再接続ループを止める
+  reconnectId++;
+  isReconnecting = false;
+  shouldReconnect = true;
+
+  log(`room: ${room} への参加を試みます。`);
+  joinRoom(room);
+};
+
+if (localStorage.getItem('/activities/shogi/_room-name-inp-value'))
+  document.getElementById('room-name-inp').value = localStorage.getItem('/activities/shogi/_room-name-inp-value');
+if (localStorage.getItem('/activities/shogi/_user-name-inp-value'))
+  document.getElementById('user-name-inp').value = localStorage.getItem('/activities/shogi/_user-name-inp-value');
+  
+async function joinRoom(room, password=null, mode="") {
   // 古い接続が残っていれば破棄
   closeConnect();
 
   const query = new URLSearchParams({ token, mode });
   if (password)
     query.set("pw", password);
-
+  
+  roomName = room;
   const mySessionId = sessionId;
   ws = new WebSocket(`wss://${SERVER}/ws/mesh/${encodeURIComponent(room)}?${query}`);
 
@@ -248,6 +322,7 @@ function resetUserInfo() {
   isHost = false;
   userNum = -1;
   members = {};
+  names = {};
 }
 
 function closeConnect() {
@@ -261,22 +336,42 @@ function closeConnect() {
   ws = null;
 }
 
+// 自分以外と被らない名前を返す
+function makeUniqueName(name, ownerId) {
+  const used = new Set(
+    Object.entries(names)
+      .filter(([id]) => id !== ownerId)
+      .map(([, n]) => n.toLowerCase())
+  );
+  let result = name;
+  for (let i = 2; used.has(result.toLowerCase()); i++)
+    result = `${name}_${i}`;
+  return result;
+}
+
+// 自分の参加が完了した時の処理
+function joined() {
+  let message = `name: ${names[cid]} で room: ${roomName} に参加しました。`;
+  if (names[cid] !== userName)
+    message += `\n(「${userName}」は使われていたため変更しました。)`;
+  log(message);
+}
+
 async function wsReceive(data) {
   // console.log(`wsで受信: ${JSON.stringify(data)}`);
   switch (data.type) {
     case "host":
       // 元HostからHostが移ってきた場合
       isHost = data.id === cid;
-      if (isHost) {
+      if (isHost)
         log("あなたがホストになりました。");
-        
-      }
       
       return;
     case "new_peer":
       if (isHost) {
         members[data.id] = data.count;
         wsSend({ kind: "members", data: members });
+        wsSend({ kind: "names", data: names });
       }
       
       return;
@@ -292,7 +387,8 @@ async function wsReceive(data) {
         }
         
         members[cid] = 1;
-        log(`あなたの番号は 1 です。`);
+        names[cid] = userName;
+        joined();
       } else {
         // メンバーで参加
         if (data.count == 1) {
@@ -301,7 +397,7 @@ async function wsReceive(data) {
           return;
         }
         
-        // userIndexはhostのnew_peerでkind: answer_indexで送られてくる
+        wsSend({ kind: "set_name", from: cid, name: userName });
       }
       
       return;
@@ -310,11 +406,13 @@ async function wsReceive(data) {
       shouldReconnect = false;
       return;
     case "leave":
-      log(`${data.id} が退室しました。`);
+      log(`${names[data.id]} が退室しました。`);
       
       // userIndexの変更処理
       const leaveUserIndex = members[data.id];
       delete members[data.id];
+      delete names[data.id];
+      
       for (let k of Object.keys(members)) {
         if (members[k] == leaveUserIndex) {
           const err = "退室したユーザーと同じUserIndexを所持しているメンバーが存在します。";
@@ -367,13 +465,22 @@ async function wsReceive(data) {
   }
   
   // 全員が実行
-  switch (data.kind) {
-    case "members":
-      members = data.data;
+  switch(data.kind) {
+    case "set_name":
+      if (isHost) {
+        names[data.from] = makeUniqueName(data.name, data.from);
+        wsSend({ kind: "room_info", members, names, joined: data.from });
+        log(`${names[data.from]} が参加しました。`);
+      }
       return;
-    case "room_error":
-      // room内で重大なエラーが発生したため全員抜ける
-      closeConnect();
+    case "room_info":
+      members = data.members;
+      names = data.names;
+    
+      if (data.joined === cid)
+        joined();
+      else
+        log(`${names[data.joined]} が参加しました。`);
       return;
   }
   
@@ -388,64 +495,78 @@ async function wsReceive(data) {
 // wsが開くまで待機(最大3秒)
 function waitWsOpen(timeoutMs = 3000) {
   return new Promise((resolve) => {
-    if (!ws)
+    // 途中でwsが差し替わっても、同じ接続を監視する
+    const target = ws;
+    if (!target)
       return resolve(false);
-    if (ws.readyState === WebSocket.OPEN)
+    if (target.readyState === WebSocket.OPEN)
       return resolve(true);
-    if (ws.readyState === WebSocket.CLOSED)
+    if (target.readyState !== WebSocket.CONNECTING)
       return resolve(false);
 
     const done = (ok) => {
       clearTimeout(timerId);
-      ws.removeEventListener('open', onOpen);
-      ws.removeEventListener('close', onClose);
+      target.removeEventListener('open', onOpen);
+      target.removeEventListener('close', onClose);
       resolve(ok);
     };
     const onOpen = () => done(true);
     const onClose = () => done(false);
     const timerId = setTimeout(() => done(false), timeoutMs);
 
-    ws.addEventListener('open', onOpen, { once: true });
-    ws.addEventListener('close', onClose, { once: true });
+    target.addEventListener('open', onOpen, { once: true });
+    target.addEventListener('close', onClose, { once: true });
   });
 }
 
 async function wsReconnect() {
   if (!shouldReconnect || isReconnecting)
     return;
+  if (!roomName) {
+    log('roomNameが保存されていないため再接続できません。');
+    return;
+  }
   isReconnecting = true;
+  const myId = ++reconnectId;
+  const isActive = () => shouldReconnect && myId === reconnectId;
   log("サーバーとの再接続を試みています。");
-  
-  while (shouldReconnect) {
+
+  while (isActive()) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     try {
-      if (!(await wakeServer()))
+      if (!isActive() || !(await wakeServer()))
         continue;
-      
-      let token = sessionStorage.getItem('test/life-shave/signal/_token');
+
       const query = new URLSearchParams({ token });
       const res = await fetch(`https://${SERVER}/api/token/verify?${query}`);
-      
+
       // サーバーの再起動でtokenが無効になった場合は取り直す
       if (!(await res.json()).valid) {
         ({ cid, token } = await getCidAndToken());
         sessionStorage.setItem('test/life-shave/signal/_token', token);
       }
-      
-      await joinRoom(token, 1234);
-      if (await waitWsOpen()) {
+
+      if (!isActive())
+        break;
+
+      await joinRoom(roomName);
+      const opened = await waitWsOpen();
+      if (myId !== reconnectId)
+        break;
+      if (opened) {
         log("サーバーに再接続しました。");
         break;
       }
-      
+
       // 開けなかった接続は破棄してから再試行する
       closeConnect();
     } catch (err) {
       console.error(err);
     }
   }
-  
-  isReconnecting = false;
+
+  if (myId === reconnectId)
+    isReconnecting = false;
 }
 
 function wsSend(data) {
@@ -497,7 +618,7 @@ async function processes() {
     return;
   
   cid = null;
-  let token = null;
+  token = null;
   
   const preToken = sessionStorage.getItem('test/life-shave/signal/_token');
   console.log(preToken);
@@ -519,17 +640,10 @@ async function processes() {
   console.log(`cid: ${cid}, token: ${token}`);
   
   // console.log(await (await fetch(`https://${SERVER}/api/token/verify?token=${encodeURIComponent(token)}`)).json());
-  await joinRoom(token, 1234);
   
-  const wsOpened = await waitWsOpen();
-  if (!wsOpened) {
-    log("wsの開通処理がタイムアウトしました。再度試してください。");
-    closeConnect();
-    return;
-  }
+  document.getElementById('join-btn').disabled = false;
   
-  log("wsの開通に成功しました。");
-  wsSend({ type: "members" });
+  log("準備ができました。ROOM番号と\n名前を入力して参加してください。");
 }
 
 processes();
