@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-    <title>フローチャートエディタ v2</title>
+    <title>フローチャートエディタ v3</title>
     <style>
       :root {
         --bg: #eef3f6;
@@ -16,6 +16,17 @@
       * {
         box-sizing: border-box;
       }
+      * {
+        touch-action: manipulation;
+      }
+      #board, #board * {
+        touch-action: none;
+      }
+      .resize {
+        fill: #fff;
+        stroke: var(--accent);
+        stroke-width: 3;
+      }
       html, body {
         margin: 0;
         height: 100%;
@@ -26,7 +37,6 @@
         -webkit-user-select: none;
         user-select: none;
         -webkit-touch-callout: none;
-        touch-action: none;
       }
       body {
         display: flex;
@@ -93,7 +103,6 @@
         flex: 1;
         width: 100%;
         min-height: 0;
-        touch-action: none;
       }
       .shape {
         fill: #fff;
@@ -163,6 +172,7 @@
         </div>
       </details>
       <button id="edit">文字編集</button>
+      <button id="wrap"></button>
       <button id="del">削除</button>
       <button id="undo">元に戻す</button>
       <button id="redo">やり直し</button>
@@ -211,12 +221,12 @@
       const DIRS = { t: [0, -1], r: [1, 0], b: [0, 1], l: [-1, 0] };
       const view = { x: 0, y: 0, k: 1 };
       const pointers = new Map();
-      let data = { nodes: [], edges: [], lanes: [], vertical: true, laneStart: 0 };
+      let data = { nodes: [], edges: [], lanes: [], vertical: true, laneStart: 0, wrap: true };
       let exporting = false;
       const HEAD = () => data.vertical ? 40 : 120;
       const AXIS = () => data.vertical ? 'x' : 'y';
       const SHAPES = { terminal: '開始/終了', process: '処理', decision: '分岐', io: '入出力', document: '書類', subroutine: '定義済み処理', database: 'データベース' };
-      const normalize = (d) => ({ lanes: [], vertical: true, laneStart: 0, ...d });
+      const normalize = (d) => ({ lanes: [], vertical: true, laneStart: 0, wrap: true, ...d });
       let selected = null;
       let drag = null;
       let lastTap = { id: null, time: 0 };
@@ -228,8 +238,34 @@
       const find = (id) => [...data.nodes, ...data.edges, ...data.lanes].find((v) => v.id === id);
       const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
+      const wide = (n) => n.w || W;
+      const tall = (n) => n.h || H;
+      const ruler = document.createElement('canvas').getContext('2d');
+      ruler.font = '14px system-ui, sans-serif';
+
+      function wrapText(str, max) {
+        return str.split('\n').flatMap((line) => {
+          const out = [''];
+          (line.match(/[\x21-\x7e]+|[\s\S]/gu) || []).forEach((word) => {
+            const chars = ruler.measureText(word).width > max ? [...word] : [word];
+            chars.forEach((c) => {
+              const last = out.length - 1;
+              if (out[last] && ruler.measureText(out[last] + c).width > max) out.push(c.trim());
+              else out[last] += c;
+            });
+          });
+          return out;
+        }).join('\n');
+      }
+
+      function nodeText(n) {
+        if (!data.wrap) return n.text;
+        const ratio = { decision: 0.6, io: 0.75, terminal: 0.75, subroutine: 0.75 }[n.type] || 0.9;
+        return wrapText(n.text, Math.max(20, wide(n) * ratio));
+      }
+
       function port(node, side) {
-        return [node.x + DIRS[side][0] * W / 2, node.y + DIRS[side][1] * H / 2];
+        return [node.x + DIRS[side][0] * wide(node) / 2, node.y + DIRS[side][1] * tall(node) / 2];
       }
 
       function curve(a, sideA, b, sideB) {
@@ -239,15 +275,15 @@
         return { d: `M${a} C${c1} ${c2} ${b}`, mid: [0, 1].map((i) => (a[i] + 3 * c1[i] + 3 * c2[i] + b[i]) / 8) };
       }
 
-      function shape(type) {
-        const x = W / 2;
-        const y = H / 2;
+      function shape(type, width = W, height = H) {
+        const x = width / 2;
+        const y = height / 2;
         if (type === 'decision') return `<polygon class="shape" points="0,${-y} ${x},0 0,${y} ${-x},0"/>`;
         if (type === 'io') return `<polygon class="shape" points="${-x + 15},${-y} ${x + 10},${-y} ${x - 15},${y} ${-x - 10},${y}"/>`;
         if (type === 'document') return `<path class="shape" d="M${-x} ${-y}H${x}V${y - 8}C${x / 2} ${y - 24} ${-x / 2} ${y + 12} ${-x} ${y - 4}Z"/>`;
-        if (type === 'subroutine') return `<rect class="shape" x="${-x}" y="${-y}" width="${W}" height="${H}"/><path class="shape" d="M${-x + 12} ${-y}V${y}M${x - 12} ${-y}V${y}"/>`;
+        if (type === 'subroutine') return `<rect class="shape" x="${-x}" y="${-y}" width="${width}" height="${height}"/><path class="shape" d="M${-x + 12} ${-y}V${y}M${x - 12} ${-y}V${y}"/>`;
         if (type === 'database') return `<path class="shape" d="M${-x} ${-y + 8}A${x} 8 0 0 1 ${x} ${-y + 8}V${y - 8}A${x} 8 0 0 1 ${-x} ${y - 8}Z"/><path class="shape" style="fill:none" d="M${-x} ${-y + 8}A${x} 8 0 0 0 ${x} ${-y + 8}"/>`;
-        return `<rect class="shape" x="${-x}" y="${-y}" width="${W}" height="${H}" rx="${type === 'terminal' ? y : 4}"/>`;
+        return `<rect class="shape" x="${-x}" y="${-y}" width="${width}" height="${height}" rx="${type === 'terminal' ? y : 4}"/>`;
       }
 
       function label(str) {
@@ -319,8 +355,8 @@
       }
 
       function bounds() {
-        const xs = data.nodes.flatMap((n) => [n.x - W / 2 - 10, n.x + W / 2 + 10]);
-        const ys = data.nodes.flatMap((n) => [n.y - H / 2, n.y + H / 2]);
+        const xs = data.nodes.flatMap((n) => [n.x - wide(n) / 2 - 10, n.x + wide(n) / 2 + 10]);
+        const ys = data.nodes.flatMap((n) => [n.y - tall(n) / 2, n.y + tall(n) / 2]);
         if (data.lanes.length) {
           const boxes = laneBoxes();
           const along = [data.laneStart, boxes[boxes.length - 1].to];
@@ -334,6 +370,7 @@
       }
 
       function render() {
+        $('wrap').textContent = `自動改行: ${data.wrap ? 'ON' : 'OFF'}`;
         renderLanes();
         $('edges').innerHTML = data.edges.map((e) => {
           const a = find(e.from);
@@ -347,12 +384,13 @@
         }).join('');
         $('nodes').innerHTML = data.nodes.map((n) => {
           const ports = n.id !== selected ? '' : Object.keys(DIRS).map((s) => {
-            const x = DIRS[s][0] * (W / 2 + 14);
-            const y = DIRS[s][1] * (H / 2 + 14);
+            const x = DIRS[s][0] * (wide(n) / 2 + 14);
+            const y = DIRS[s][1] * (tall(n) / 2 + 14);
             return `<circle class="port" data-port="${s}" cx="${x}" cy="${y}" r="11"/>`;
           }).join('');
           return `<g data-id="${n.id}" class="${n.id === selected ? 'selected' : ''}" transform="translate(${n.x} ${n.y})">
-            ${shape(n.type)}${label(n.text)}${ports}
+            ${shape(n.type, wide(n), tall(n))}${label(nodeText(n))}${ports}
+            ${n.id === selected ? `<rect class="resize" data-size="1" x="${wide(n) / 2}" y="${tall(n) / 2}" width="18" height="18"/>` : ''}
           </g>`;
         }).join('');
       }
@@ -443,6 +481,7 @@
 
       board.addEventListener('pointerdown', (e) => {
         board.setPointerCapture(e.pointerId);
+        e.target.addEventListener('touchend', (ev) => ev.preventDefault(), { once: true, passive: false });
         pointers.set(e.pointerId, [e.clientX, e.clientY]);
         if (pointers.size === 2) {
           if (drag && drag.before) commit(drag.before);
@@ -463,6 +502,10 @@
         if (e.target.dataset.resize) {
           drag = { mode: 'resize', id, start: [e.clientX, e.clientY], before: JSON.stringify(data) };
           render();
+          return;
+        }
+        if (e.target.dataset.size) {
+          drag = { mode: 'size', id, start: [e.clientX, e.clientY], before: JSON.stringify(data) };
           return;
         }
         const node = data.nodes.find((n) => n.id === id);
@@ -496,6 +539,13 @@
           $('temp').setAttribute('d', curve(a, drag.side, p).d);
           return;
         }
+        if (drag.mode === 'size') {
+          const node = find(drag.id);
+          node.w = Math.max(60, Math.round(Math.abs(p[0] - node.x) / 10) * 20);
+          node.h = Math.max(40, Math.round(Math.abs(p[1] - node.y) / 10) * 20);
+          render();
+          return;
+        }
         if (drag.mode === 'resize') {
           data = JSON.parse(drag.before);
           const box = laneBoxes().find((b) => b.lane.id === drag.id);
@@ -525,11 +575,13 @@
         if (!pointers.delete(e.pointerId) || !drag) return;
         if (drag.mode === 'link' && e.type === 'pointerup') {
           const p = toWorld(e.clientX, e.clientY);
-          const target = data.nodes.find((n) => n.id !== drag.id && Math.abs(n.x - p[0]) < W / 2 + 20 && Math.abs(n.y - p[1]) < H / 2 + 20);
+          const target = data.nodes.find((n) => n.id !== drag.id && Math.abs(n.x - p[0]) < wide(n) / 2 + 20 && Math.abs(n.y - p[1]) < tall(n) / 2 + 20);
           if (target) {
             const dist = (s) => Math.hypot(port(target, s)[0] - p[0], port(target, s)[1] - p[1]);
             const toSide = Object.keys(DIRS).sort((a, b) => dist(a) - dist(b))[0];
-            change(() => data.edges.push({ id: uid(), from: drag.id, fromSide: drag.side, to: target.id, toSide, text: '' }));
+            const used = data.edges.filter((v) => v.from === drag.id).map((v) => v.text);
+            const text = find(drag.id).type === 'decision' ? ['Yes', 'No'].find((v) => !used.includes(v)) || '' : '';
+            change(() => data.edges.push({ id: uid(), from: drag.id, fromSide: drag.side, to: target.id, toSide, text }));
           }
         }
         $('temp').removeAttribute('d');
@@ -537,7 +589,7 @@
           commit(drag.before);
           render();
         }
-        if (drag.id && !drag.moved && drag.mode !== 'link' && drag.mode !== 'resize' && e.type === 'pointerup') {
+        if (drag.id && !drag.moved && drag.mode !== 'link' && drag.mode !== 'resize' && drag.mode !== 'size' && e.type === 'pointerup') {
           const now = Date.now();
           if (lastTap.id === drag.id && now - lastTap.time < 350) editText();
           lastTap = { id: drag.id, time: now };
@@ -617,6 +669,10 @@
 
       $('dlg').addEventListener('close', () => {
         if ($('dlg').returnValue === 'ok') change(() => find(selected).text = $('input').value);
+      });
+      $('wrap').onclick = () => change(() => data.wrap = !data.wrap);
+      ['dblclick', 'gesturestart'].forEach((type) => {
+        document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
       });
       $('edit').onclick = editText;
       $('del').onclick = remove;
