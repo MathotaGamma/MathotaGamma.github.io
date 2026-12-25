@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-    <title>フローチャートエディタ v3</title>
+    <title>フローチャートエディタ v5</title>
     <style>
       :root {
         --bg: #eef3f6;
@@ -159,11 +159,22 @@
   <body>
     <header>
       <details>
-        <summary>図形 ▾</summary>
-        <div id="shapes" class="menu"></div>
+        <summary>追加 ▾</summary>
+        <div id="shapes" class="menu">
+          <button id="comment">コメント</button>
+        </div>
       </details>
       <details>
-        <summary>スイムレーン ▾</summary>
+        <summary>編集 ▾</summary>
+        <div class="menu">
+          <button id="edit">文字編集</button>
+          <button id="copy">コピー</button>
+          <button id="del">削除</button>
+          <button id="clear">全消去</button>
+        </div>
+      </details>
+      <details>
+        <summary>レーン ▾</summary>
         <div class="menu">
           <button id="laneAdd">レーンを追加</button>
           <button id="laneDir">縦／横を切替</button>
@@ -171,21 +182,24 @@
           <button id="laneNext">選択レーンを後へ</button>
         </div>
       </details>
-      <button id="edit">文字編集</button>
-      <button id="wrap"></button>
-      <button id="del">削除</button>
-      <button id="undo">元に戻す</button>
-      <button id="redo">やり直し</button>
-      <button id="fit">全体表示</button>
       <details>
-        <summary>保存 ▾</summary>
+        <summary>表示 ▾</summary>
         <div class="menu">
-          <button id="png">画像 (PNG)</button>
-          <button id="svgout">画像 (SVG)</button>
-          <button id="save">JSON</button>
+          <button id="fit">全体表示</button>
+          <button id="wrap"></button>
         </div>
       </details>
-      <button id="load">開く</button>
+      <details>
+        <summary>ファイル ▾</summary>
+        <div class="menu">
+          <button id="load">開く</button>
+          <button id="save">JSON保存</button>
+          <button id="png">画像保存 (PNG)</button>
+          <button id="svgout">画像保存 (SVG)</button>
+        </div>
+      </details>
+      <button id="undo" aria-label="元に戻す">↶</button>
+      <button id="redo" aria-label="やり直し">↷</button>
       <input id="file" type="file" accept=".json,application/json" hidden>
     </header>
     <svg id="board">
@@ -209,6 +223,13 @@
       <form method="dialog">
         <textarea id="input" rows="3"></textarea>
         <button value="ok">決定</button>
+        <button value="cancel">キャンセル</button>
+      </form>
+    </dialog>
+    <dialog id="confirm">
+      <form method="dialog">
+        <p>すべて消去しますか？（「元に戻す」で復元できます）</p>
+        <button value="ok">消去する</button>
         <button value="cancel">キャンセル</button>
       </form>
     </dialog>
@@ -280,6 +301,7 @@
         const y = height / 2;
         if (type === 'decision') return `<polygon class="shape" points="0,${-y} ${x},0 0,${y} ${-x},0"/>`;
         if (type === 'io') return `<polygon class="shape" points="${-x + 15},${-y} ${x + 10},${-y} ${x - 15},${y} ${-x - 10},${y}"/>`;
+        if (type === 'comment') return `<path class="shape" style="fill:#fff3b0" d="M${-x} ${-y}H${x - 14}L${x} ${-y + 14}V${y}H${-x}Z"/><path class="shape" style="fill:none" d="M${x - 14} ${-y}V${-y + 14}H${x}"/>`;
         if (type === 'document') return `<path class="shape" d="M${-x} ${-y}H${x}V${y - 8}C${x / 2} ${y - 24} ${-x / 2} ${y + 12} ${-x} ${y - 4}Z"/>`;
         if (type === 'subroutine') return `<rect class="shape" x="${-x}" y="${-y}" width="${width}" height="${height}"/><path class="shape" d="M${-x + 12} ${-y}V${y}M${x - 12} ${-y}V${y}"/>`;
         if (type === 'database') return `<path class="shape" d="M${-x} ${-y + 8}A${x} 8 0 0 1 ${x} ${-y + 8}V${y - 8}A${x} 8 0 0 1 ${-x} ${y - 8}Z"/><path class="shape" style="fill:none" d="M${-x} ${-y + 8}A${x} 8 0 0 0 ${x} ${-y + 8}"/>`;
@@ -377,7 +399,7 @@
           const b = find(e.to);
           const c = curve(port(a, e.fromSide), e.fromSide, port(b, e.toSide), e.toSide);
           return `<g data-id="${e.id}">
-            <path class="edge ${e.id === selected ? 'selected' : ''}" d="${c.d}" marker-end="url(#arrow)"/>
+            <path class="edge ${e.id === selected ? 'selected' : ''}" d="${c.d}" ${[a, b].some((n) => n.type === 'comment') ? 'stroke-dasharray="4 5"' : 'marker-end="url(#arrow)"'}/>
             <path class="hit" d="${c.d}"/>
             <text class="label" x="${c.mid[0]}" y="${c.mid[1]}">${esc(e.text)}</text>
           </g>`;
@@ -580,7 +602,7 @@
             const dist = (s) => Math.hypot(port(target, s)[0] - p[0], port(target, s)[1] - p[1]);
             const toSide = Object.keys(DIRS).sort((a, b) => dist(a) - dist(b))[0];
             const used = data.edges.filter((v) => v.from === drag.id).map((v) => v.text);
-            const text = find(drag.id).type === 'decision' ? ['Yes', 'No'].find((v) => !used.includes(v)) || '' : '';
+            const text = find(drag.id).type === 'decision' && target.type !== 'comment' ? ['Yes', 'No'].find((v) => !used.includes(v)) || '' : '';
             change(() => data.edges.push({ id: uid(), from: drag.id, fromSide: drag.side, to: target.id, toSide, text }));
           }
         }
@@ -616,6 +638,47 @@
         change(() => data.nodes.push(node));
       }
 
+      function addComment() {
+        const base = data.nodes.find((n) => n.id === selected);
+        const r = board.getBoundingClientRect();
+        const p = base ? [base.x + wide(base) / 2 + 120, base.y - 80] : toWorld(r.left + r.width / 2, r.top + r.height / 2);
+        const node = { id: uid(), type: 'comment', x: snap(p[0]), y: snap(p[1]), text: 'コメント' };
+        while (data.nodes.some((n) => n.x === node.x && n.y === node.y)) {
+          node.y -= 20;
+        }
+        change(() => {
+          data.nodes.push(node);
+          if (base) data.edges.push({ id: uid(), from: base.id, fromSide: 'r', to: node.id, toSide: 'l', text: '' });
+          selected = node.id;
+        });
+      }
+
+      function copyNode() {
+        const source = data.nodes.find((n) => n.id === selected);
+        if (!source) return;
+        const node = { ...source, id: uid(), x: source.x + 30, y: source.y + 30 };
+        change(() => {
+          data.nodes.push(node);
+          selected = node.id;
+        });
+      }
+
+      $('comment').onclick = addComment;
+      $('copy').onclick = copyNode;
+      $('clear').onclick = () => {
+        $('confirm').returnValue = '';
+        $('confirm').showModal();
+      };
+      $('confirm').addEventListener('close', () => {
+        if ($('confirm').returnValue !== 'ok') return;
+        change(() => {
+          data.nodes = [];
+          data.edges = [];
+          data.lanes = [];
+          selected = null;
+        });
+      });
+
       Object.keys(SHAPES).forEach((type) => {
         const btn = document.createElement('button');
         btn.innerHTML = `<svg width="56" height="28" viewBox="-85 -38 170 76">${shape(type)}</svg>${SHAPES[type]}`;
@@ -623,7 +686,16 @@
         $('shapes').appendChild(btn);
       });
 
+      $('shapes').appendChild($('comment'));
       const menus = document.querySelectorAll('details');
+      menus.forEach((m) => {
+        m.addEventListener('toggle', () => {
+          const list = m.querySelector('.menu');
+          list.style.left = '0px';
+          const over = list.getBoundingClientRect().right - window.innerWidth + 8;
+          if (over > 0) list.style.left = `${-over}px`;
+        });
+      });
       document.addEventListener('pointerdown', (e) => {
         menus.forEach((m) => {
           if (!m.contains(e.target)) m.open = false;
@@ -732,9 +804,13 @@
       };
 
       window.addEventListener('keydown', (e) => {
-        if ($('dlg').open) return;
+        if ($('dlg').open || $('confirm').open) return;
         const key = e.key.toLowerCase();
         if (key === 'delete' || key === 'backspace') remove();
+        if ((e.ctrlKey || e.metaKey) && key === 'd') {
+          e.preventDefault();
+          copyNode();
+        }
         if ((e.ctrlKey || e.metaKey) && key === 'z') {
           e.preventDefault();
           if (e.shiftKey) history(redoStack, undoStack);
