@@ -125,6 +125,10 @@ let cid = null;
 const peers = {}; // cid -> { pc, channel }
 // wsで届いたシグナルを順番に処理するための列
 let queue = Promise.resolve();
+// 接続の世代番号(増えると、古い接続の処理は無効になる)
+let sessionId = 0;
+// pingのタイマーID
+let pingTimerId = null;
 
 // サーバーとの再接続用
 let shouldReconnect = true;
@@ -190,35 +194,68 @@ async function getCidAndToken() {
 }
 
 async function joinRoom(token, room, password=null, mode="") {
+  // 古い接続が残っていれば破棄
+  closeConnect();
+
   const query = new URLSearchParams({ token, mode });
   if (password)
     query.set("pw", password);
-  
+
+  const mySessionId = sessionId;
   ws = new WebSocket(`wss://${SERVER}/ws/mesh/${encodeURIComponent(room)}?${query}`);
-  
+
+  // このwsがまだ有効な場合だけ、キューの順番で実行する
+  const enqueue = (task) => {
+    queue = queue
+      .then(() => {
+        if (mySessionId === sessionId)
+          return task();
+      })
+      .catch(console.error);
+  };
+
+  ws.onopen = () => startPing();
   ws.onmessage = (e) => {
     const receiveData = JSON.parse(e.data);
-    // キューに受信データ処理を追加
-    queue = queue.then(() => wsReceive(receiveData)).catch(console.error);
-  }
+    enqueue(() => wsReceive(receiveData));
+  };
   ws.onclose = () => {
-    log("サーバーと切断されました。");
-    resetUserInfo();
-    wsReconnect();
+    stopPing();
+    // 受信済みのデータ("left"など)を処理してから後始末する
+    enqueue(() => {
+      log("サーバーと切断されました。");
+      resetUserInfo();
+      wsReconnect();
+    });
   };
 }
 
 function resetUserInfo() {
-  // 再接続中でも一度リセット。
+  // 世代を進めて、未実行の処理を無効にする
+  sessionId++;
+  queue = Promise.resolve();
+  stopPing();
+
+  // WebRTCの接続も破棄
+  for (const id of Object.keys(peers)) {
+    peers[id].channel?.close();
+    peers[id].pc?.close();
+    delete peers[id];
+  }
+
   isHost = false;
   members = {};
 }
 
 function closeConnect() {
   resetUserInfo();
-  ws.onclose = null;
+  if (!ws)
+    return;
+  ws.onopen = null;
   ws.onmessage = null;
+  ws.onclose = null;
   ws.close();
+  ws = null;
 }
 
 async function wsReceive(data) {
@@ -238,6 +275,7 @@ async function wsReceive(data) {
         members[data.id] = data.count;
         wsSend({ to: data.id, kind: "members", data: members });
       }
+      console.log(members);
       return;
     case "join":
       isHost = data.host === cid;
@@ -272,8 +310,19 @@ async function wsReceive(data) {
       log(`${data.id} が退室しました。`);
       
       // userIndexの変更処理
-      delete members[data.id]
-      console.log(members);
+      const leaveUserIndex = members[data.id];
+      delete members[data.id];
+      for (let k of Object.keys(members)) {
+        if (members[k] == leaveUserIndex) {
+          const err = "退室したユーザーと同じUserIndexを所持しているメンバーが存在します。";
+          wsSend({ from: cid, kind: "room_error", msg: err });
+          log(err+'roomを退室します。');
+          closeConnect();
+          return;
+        } else if (members[k] > leaveUserIndex) {
+          members[k]--;
+        }
+      }
       
       return;
     case "error":
@@ -318,6 +367,10 @@ async function wsReceive(data) {
   switch (data.kind) {
     case "members":
       members = data.data;
+      return;
+    case "room_error":
+      // room内で重大なエラーが発生したため全員抜ける
+      closeConnect();
       return;
   }
   
@@ -383,9 +436,7 @@ async function wsReconnect() {
       }
       
       // 開けなかった接続は破棄してから再試行する
-      ws.onclose = null;
-      ws.onmessage = null;
-      ws.close();
+      closeConnect();
     } catch (err) {
       console.error(err);
     }
@@ -399,6 +450,19 @@ function wsSend(data) {
     ws.send(JSON.stringify(data));
   else
     log(`wsでの送信に失敗しました。wsの存在: ${!!ws}${ws ? `, wsのreadyState: ${ws.readyState}` : ""}`);
+}
+
+// ========== PingPong ==========
+function startPing() {
+  stopPing();
+  wsSend({ type: "ping", t: Date.now() });
+  pingTimerId = setInterval(() => wsSend({ type: "ping", t: Date.now() }), 2000);
+}
+
+function stopPing() {
+  clearInterval(pingTimerId);
+  pingTimerId = null;
+  document.getElementById('rtt').textContent = "";
 }
 
 // ========== Roomの処理 ==========
@@ -460,10 +524,6 @@ async function processes() {
     closeConnect();
     return;
   }
-  
-  wsSend({ type: "ping", t: Date.now() });
-  setInterval(() => wsSend({ type: "ping", t: Date.now() }), 2000);
-    
   
   log("wsの開通に成功しました。");
   wsSend({ type: "members" });
