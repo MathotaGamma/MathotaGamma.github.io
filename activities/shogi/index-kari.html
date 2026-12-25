@@ -278,7 +278,7 @@ async function wsReceive(data) {
         members[data.id] = data.count;
         wsSend({ kind: "members", data: members });
       }
-      console.log(members);
+      
       return;
     case "join":
       isHost = data.host === cid;
