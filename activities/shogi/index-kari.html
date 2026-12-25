@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>Room | Shogi</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100dvh;
+        height: 100dvh;
+        overflow: hidden;
+      }
+      
+      body {
+        display: flex;
+        flex-direction: column;
+        background: #eeeeff;
+      }
+      
+      header, footer {
+        flex-shrink: 0;
+      }
+      
+      header {
+        height: 30%;
+      }
+      
+      main {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        height: 100%;
+        display: grid;
+        place-items: center;
+      }
+      
+      .user-table {
+        display: grid;
+        grid-template-rows: 1fr 1fr;
+        grid-template-columns: 1fr 1fr;
+        width: 80%;
+        height: 80%;
+        
+        gap: 16px;
+      }
+      
+      .user-card {
+        width: 100%;
+        height: 100%;
+        border: 1px solid black;
+        border-radius: 5px;
+        background: white;
+        display: flex;
+        flex-direction: column;
+      }
+      
+      .user-card:not(:has(.participating)) {
+        justify-content: center;
+        align-items: center;
+      }
+      
+      .user-btn {
+        border: 1px solid black;
+        background: #eee;
+        color: black;
+        border-radius: 2px;
+        padding: 10px 15px;
+        font-size: 1rem;
+      }
+      
+      .user-table > .user-card:nth-child(1),
+      .user-table > .user-card:nth-child(2) {
+        background: #fad4d4;
+      }
+      
+      .user-table > .user-card:nth-child(3),
+      .user-table > .user-card:nth-child(4) {
+        background: #cfe2fc;
+      }
+      
+      footer {
+        
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Room | Shogi</h1>
+      <div id="log-div"></div>
+      <div id="rtt"></div>
+    </header>
+    <main>
+      <div class="user-table">
+        <div class="user-card" id="user-1">
+          <input type="button" class="user-btn" id="user-btn-1" value="参加" />
+        </div>
+        <div class="user-card" id="user-2">
+          <input type="button" class="user-btn" id="user-btn-2" value="参加" />
+        </div>
+        <div class="user-card" id="user-3">
+          <input type="button" class="user-btn" id="user-btn-3" value="参加" />
+        </div>
+        <div class="user-card" id="user-4">
+          <input type="button" class="user-btn" id="user-btn-4" value="参加" />
+        </div>
+      </div>
+    </main>
+    <footer></footer>
+    <script type="module">
+const log = (text, isConsole=true) => {
+  if (isConsole) console.log(text);
+  document.getElementById('log-div').innerHTML = text;
+}
+
+const errLog = (text, isConsole=true) => {
+  if (isConsole) console.log(text);
+  document.getElementById('log-div').innerHTML = text;
+}
+
+const SERVER = "signaling-server-dman.onrender.com";
+let ws = null;
+let cid = null;
+const peers = {}; // cid -> { pc, channel }
+// wsで届いたシグナルを順番に処理するための列
+let queue = Promise.resolve();
+
+// サーバーとの再接続用
+let shouldReconnect = true;
+let isReconnecting = false;
+
+// Hostになった場合、参加者につける番号を計算するためのカウント
+let userCount = 0;
+// 自分の番号 (1,2,...)
+let myIndex = -1;
+// 参加者の番号(cid -> userNum)
+let members = {};
+
+// ホストか
+let isHost = false;
+
+async function wakeServer() {
+  
+  let isTimeout = false;
+  let isSuccess = false;
+  
+  const controller = new AbortController();
+  const stopRepeatTimerId = setTimeout(() => {
+    controller.abort();
+  }, 180000);
+  
+  try {
+    while (!controller.signal.aborted) {
+      try {
+        const res = await fetch(`https://${SERVER}/health`, {
+          method: "GET",
+          signal: controller.signal
+        });
+        const { status } = await res.json();
+        if (status === "ok") {
+          isSuccess = true;
+          break;
+        }
+      } catch {
+        if (controller.signal.aborted)
+          break;
+      }
+    
+      await new Promise((resolve) => {
+        let timerId;
+        const onAbort = () => {
+          clearTimeout(timerId);
+          resolve();
+        }
+        timerId = setTimeout(() => {
+          controller.signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, 2000);
+        controller.signal.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+  } finally {
+    clearTimeout(stopRepeatTimerId);
+  }
+  
+  return isSuccess;
+}
+
+async function getCidAndToken() {
+  const res = await fetch(`https://${SERVER}/api/cid`, { method: "POST" });
+  const { cid, token } = await res.json();
+  return { cid, token };
+}
+
+async function joinRoom(token, room, password=null, mode="") {
+  const query = new URLSearchParams({ token, mode });
+  if (password)
+    query.set("pw", password);
+  
+  ws = new WebSocket(`wss://${SERVER}/ws/mesh/${encodeURIComponent(room)}?${query}`);
+  
+  ws.onmessage = (e) => {
+    const receiveData = JSON.parse(e.data);
+    // キューに受信データ処理を追加
+    queue = queue.then(() => wsReceive(receiveData)).catch(console.error);
+  }
+  ws.onclose = () => {
+    log("サーバーと切断されました。");
+    resetUserInfo();
+    wsReconnect();
+  };
+}
+
+function resetUserInfo() {
+  // 再接続中でも一度リセット。
+  isHost = false;
+  userCount = 0;
+  myIndex = -1;
+  members = {};
+}
+
+function closeConnect() {
+  resetUserInfo();
+  ws.onclose = null;
+  ws.onmessage = null;
+  ws.close();
+}
+
+async function wsReceive(data) {
+  // console.log(`wsで受信: ${JSON.stringify(data)}`);
+  switch (data.type) {
+    case "host":
+      // 元HostからHostが移ってきた場合
+      isHost = data.id === cid;
+      if (isHost)
+        log("あなたがホストになりました。");
+      
+      
+      
+      return;
+    case "new_peer":
+      if (isHost) {
+        userCount++;
+        members[data.id] = userCount;
+        wsSend({ to: data.id, index: userCount });
+      }
+      return;
+    case "join":
+      isHost = data.host === cid;
+      
+      if (isHost) {
+        // ホストで参加
+        if (data.count != 1) {
+          closeConnect();
+          errLog("接続中にエラーが発生しました。");
+          return;
+        }
+        
+        myIndex = 1;
+        members[cid] = 1;
+        log(`あなたの番号は ${myIndex} です。`);
+      } else {
+        // メンバーで参加
+        if (data.count == 1) {
+          closeConnect();
+          errLog("接続中にエラーが発生しました。");
+          return;
+        }
+        
+        // userIndexはhostのnew_peerでkind: answer_indexで送られてくる
+      }
+      
+      return;
+    case "left":
+      // 退室前に届く
+      shouldReconnect = false;
+      return;
+    case "error":
+      log(`サーバーのエラー: ${data.message}`);
+      if (data.code !== "invalid_token")
+        shouldReconnect = false;
+      return;
+    case "pong":
+      const now = new Date();
+      const dt = now-Number(data.t);
+      /*
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ss = String(now.getSeconds()).padStart(2, '0');
+      
+      document.getElementById('rtt').textContent = `サーバーとのRTT: ${dt}ms (${hh}:${mm}:${ss})`;
+      */
+      
+      /*
+            ~ 50  ms 良好
+        50  ~ 150 ms 普通
+        150 ~ 400 ms 低速
+        400 ~     ms 極低速
+      */
+      let rttInnerHTML = '回線状態: ';
+      
+      if (dt < 50) {
+        rttInnerHTML += '<span style="color: green;">良好</span>';
+      } else if (dt < 150) {
+        rttInnerHTML += '<span style="color: blue;">普通</span>';
+      } else if (dt < 400) {
+        rttInnerHTML += '<span style="color: #cc6500;">低速</span>';
+      } else {
+        rttInnerHTML += '<span style="color: red;">極低速</span>';
+      }
+      rttInnerHTML += ` (RTT: ${dt} ms)`;
+      document.getElementById("rtt").innerHTML = rttInnerHTML
+      return;
+  }
+  
+  // 全員が実行
+  
+  // 特定の対象が実行
+  if (!data.to || data.to !== cid)
+    return;
+  switch (data.kind) {
+    case "answer_index":
+      myIndex = data.index;
+      log(`あなたの番号は ${myIndex} です。`);
+      return;
+  }
+}
+
+// wsが開くまで待機(最大3秒)
+function waitWsOpen(timeoutMs = 3000) {
+  return new Promise((resolve) => {
+    if (!ws)
+      return resolve(false);
+    if (ws.readyState === WebSocket.OPEN)
+      return resolve(true);
+    if (ws.readyState === WebSocket.CLOSED)
+      return resolve(false);
+
+    const done = (ok) => {
+      clearTimeout(timerId);
+      ws.removeEventListener('open', onOpen);
+      ws.removeEventListener('close', onClose);
+      resolve(ok);
+    };
+    const onOpen = () => done(true);
+    const onClose = () => done(false);
+    const timerId = setTimeout(() => done(false), timeoutMs);
+
+    ws.addEventListener('open', onOpen, { once: true });
+    ws.addEventListener('close', onClose, { once: true });
+  });
+}
+
+async function wsReconnect() {
+  if (!shouldReconnect || isReconnecting)
+    return;
+  isReconnecting = true;
+  log("サーバーとの再接続を試みています。");
+  
+  while (shouldReconnect) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      if (!(await wakeServer()))
+        continue;
+      
+      let token = sessionStorage.getItem('test/life-shave/signal/_token');
+      const query = new URLSearchParams({ token });
+      const res = await fetch(`https://${SERVER}/api/token/verify?${query}`);
+      
+      // サーバーの再起動でtokenが無効になった場合は取り直す
+      if (!(await res.json()).valid) {
+        ({ cid, token } = await getCidAndToken());
+        sessionStorage.setItem('test/life-shave/signal/_token', token);
+      }
+      
+      await joinRoom(token, 1234);
+      if (await waitWsOpen()) {
+        log("サーバーに再接続しました。");
+        break;
+      }
+      
+      // 開けなかった接続は破棄してから再試行する
+      ws.onclose = null;
+      ws.onmessage = null;
+      ws.close();
+    } catch (err) {
+      console.error(err);
+    }
+  }
+  
+  isReconnecting = false;
+}
+
+function wsSend(data) {
+  if (ws && ws.readyState === WebSocket.OPEN)
+    ws.send(JSON.stringify(data));
+  else
+    log(`wsでの送信に失敗しました。wsの存在: ${!!ws}${ws ? `, wsのreadyState: ${ws.readyState}` : ""}`);
+}
+
+// ========== Roomの処理 ==========
+
+// 要素を取得
+const userCards = document.getElementsByClassName('user-card');
+const userBtns = document.getElementsByClassName('user-btn');
+
+[...userBtns].forEach((elem, idx) => {
+  elem.onclick = () => participate(idx);
+});
+
+function participate(idx) {
+  if (userNum == -1) {
+    // まだ参加していない
+    
+  } else if (userNum >= 0) {
+    // 既に参加している
+  }
+}
+
+// ========== メインの処理 ==========
+
+async function processes() {
+  log("サーバーに接続しています。しばらくお待ちください。");
+  const isWoke = await wakeServer();
+  log(isWoke ? "サーバーに接続できました。" : "サーバーに接続できませんでした。再度試してください。");
+  if (!isWoke)
+    return;
+  
+  cid = null;
+  let token = null;
+  
+  const preToken = sessionStorage.getItem('test/life-shave/signal/_token');
+  console.log(preToken);
+  let isUsedPreToken = false;
+  if (preToken != null) {
+    isUsedPreToken = (await (await fetch(`https://${SERVER}/api/token/verify?token=${encodeURIComponent(preToken)}`)).json()).valid;
+    if (isUsedPreToken) {
+      token = preToken;
+      cid = token.split('.')[0];
+      log(`以前のtoken,cidを使用します(cid: ${cid})。`);
+      isUsedPreToken = true;
+    }
+  }
+  
+  if (!isUsedPreToken)
+    ({ cid, token } = await getCidAndToken());
+  sessionStorage.setItem('test/life-shave/signal/_token', token);
+  log("あなたのcid : "+cid, false);
+  console.log(`cid: ${cid}, token: ${token}`);
+  
+  // console.log(await (await fetch(`https://${SERVER}/api/token/verify?token=${encodeURIComponent(token)}`)).json());
+  await joinRoom(token, 1234);
+  
+  const wsOpened = await waitWsOpen();
+  if (!wsOpened) {
+    log("wsの開通処理がタイムアウトしました。再度試してください。");
+    closeConnect();
+    return;
+  }
+  
+  wsSend({ type: "ping", t: Date.now() });
+  setInterval(() => wsSend({ type: "ping", t: Date.now() }), 2000);
+    
+  
+  log("wsの開通に成功しました。");
+  wsSend({ type: "members" });
+}
+
+processes();
+    </script>
+  </body>
+</html>
