@@ -5,8 +5,15 @@
     <script src="coi-serviceworker.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
     <!--
-      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v74
+      将棋AI (tanuki- HalfKP256x2-32-32)  単一HTML版  v75
       ============================================================
+
+      【v74からの変更】
+      ・対局開始時に先手・後手を大きく表示
+      ・戦法は決め手の駒が動いた時だけ(60手目まで)、囲いは玉が動き敵の侵入がない時だけ判定
+      ・候補手の下に、その先の読み筋を表示
+      ・☰の「棋力診断」で、KIFから段級位・棋風・各能力を表示
+      ・棋譜の保存名を shogi_YYYY_MM_DD.kif に変更
 
       【概要】
       ブラウザだけで動く将棋アプリ。AIとの対局、AI同士の対局、2人での対局・研究ができる。
@@ -4449,7 +4456,7 @@ class DriveAPIManager {
         return true;
       }
       /* 盤面 Q から、c 側(0=先手, 1=後手)に成立している囲い・戦法・備考の名前を返す(turn = 手数) */
-      function tacDetect(Q, c, turn) {
+      function tacMatch(Q, c, turn) {
         var got = [],
           names = {},
           i,
@@ -4495,6 +4502,45 @@ class DriveAPIManager {
         return got.filter(function (e) {
           return !hide[e[0]];
         });
+      }
+
+      var tacMemo = {};
+
+      function triggered(e, Q, c, to) {
+        return e[11].some(function (cells) {
+          if (!tacCells(Q, c, cells)) return false;
+          var mk = cells.filter(function (x) { return x[4] === '!'; });
+          if (!mk.length) mk = cells.filter(function (x) { return x[2] === 1 && x[3] > 0; });
+          return mk.some(function (x) { return tcIdx(c, x[0], x[1]) === to; });
+        });
+      }
+
+      function tacDetect(Q, c, turn) {
+        if (editing || !startP) return [];
+        var key = c + ':' + turn + ':' + startSfen + ':' + hKeys.join(',');
+        if (tacMemo[key]) return tacMemo[key];
+        var R = clonePos(startP), found = {};
+        for (var t = 1; t <= Math.min(turn, hist.length, 60); t++) {
+          var h = hist[t - 1];
+          make(R, h.m);
+          if (h.c !== c) continue;
+          tacMatch(R, c, t).forEach(function (e) {
+            if (e[1] === 1 && triggered(e, R, c, (h.m >> 7) & 127)) found[e[0]] = e;
+          });
+        }
+        var home = tcIdx(c, 5, 9);
+        if (turn > 0 && Q.k[c] !== home && !tcIntruded(Q, c)) {
+          tacMatch(Q, c, turn).forEach(function (e) {
+            if (e[1] === 0) found[e[0]] = e;
+          });
+        }
+        var list = Object.keys(found).map(function (k) { return found[k]; });
+        var out = list.filter(function (e) {
+          return !list.some(function (o) { return o[2].indexOf(e[0]) >= 0; });
+        });
+        tacMemo = {};
+        tacMemo[key] = out;
+        return out;
       }
 
       /* ===== 戦法・囲いファイル(自分で登録する。localStorage に保存し、JSONで読み書きする) =====
@@ -5051,7 +5097,7 @@ class DriveAPIManager {
           '</div>';
         h +=
           '<div class="grp"><h4>⑥ その他</h4>' +
-          '<button id="bRvT">研究ツール</button> <button id="bTc">戦法・囲い管理</button> <button id="bEdit">局面編集</button> <button id="bKif">棋譜(.kif)出力</button> <button id="bEvg">評価値グラフ</button>' +
+          '<button id="bRvT">研究ツール</button> <button id="bTc">戦法・囲い管理</button> <button id="bEdit">局面編集</button> <button id="bKif">棋譜(.kif)出力</button> <button id="bEvg">評価値グラフ</button> <button id="bDiag">棋力診断</button>' +
           '</div>';
         h +=
           '<div class="grp"><h4>⑦ 終盤から開始</h4>' +
@@ -5093,6 +5139,7 @@ class DriveAPIManager {
         g('egF').onchange = egLoad;
         g('bEgGo').onclick = openEgDlg;
         g('bEvg').onclick = evOpen;
+        g('bDiag').onclick = openDiag;
         g('bClose').onclick = function () {
           g('menu').hidden = true;
         };
@@ -5589,6 +5636,8 @@ class DriveAPIManager {
             ')' +
             (bkEd ? ' <button class="mbadd" data-mc="' + x.m + '">＋定跡</button>' : '') +
             '</div>';
+          var line = x.pv ? pvText(x.pv) : '';
+          if (line) h += '<div style="padding-left:1em;color:' + (i ? '#999' : '#fc6') + '">→ ' + line + '</div>';
         });
         if (m.worst) h += '<div style="color:#f88">最悪手 ' + mvT(m.worst.m, 0, 1) + '  ' + fmtS(m.worst.s) + '</div>';
         g('cand').innerHTML = h;
@@ -5645,11 +5694,16 @@ class DriveAPIManager {
       }
 
       function exportKif() {
-        var t = kifText(),
+        var d = new Date(),
+          z = function (n) {
+            return String(n).padStart(2, '0');
+          },
           a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([t], { type: 'text/plain' }));
-        a.download = 'shogi_' + Date.now() + '.kif';
+        a.href = URL.createObjectURL(new Blob([kifText()], { type: 'application/octet-stream' }));
+        a.download = 'shogi_' + d.getFullYear() + '_' + z(d.getMonth() + 1) + '_' + z(d.getDate()) + '.kif';
+        document.body.appendChild(a);
         a.click();
+        a.remove();
       }
 
       /* --- 対局進行 --- */
@@ -5742,6 +5796,7 @@ class DriveAPIManager {
         g('evB').style.width = '50%';
         g('evT').textContent = '形勢';
         g('msg').textContent = aiAI ? 'AI vs AI' : mode === 'vs' ? 'あなたは' + (human ? '後手' : '先手') : rv ? '研究' : '人間 vs 人間';
+        showSides();
         next();
       }
 
@@ -11434,6 +11489,175 @@ class DriveAPIManager {
         var win = best.s > 0 ? best.Q.side : best.Q.side ^ 1;
         g('msg').textContent = '';
         openStart(best.Q, { mode: 'vs', side: String(win) }, '終盤から開始(あなたは' + (win ? '後手' : '先手') + '・' + best.a + 'cp)', 1);
+      }
+
+      /* ===== 開始時の先手後手表示・読み筋・棋力診断 ===== */
+      function popEl(css, html) {
+        var d = document.createElement('div');
+        d.style.cssText = css;
+        d.innerHTML = html;
+        document.body.appendChild(d);
+        return d;
+      }
+
+      var sideBox = null;
+
+      function showSides() {
+        if (sideBox) sideBox.remove();
+        sideBox = null;
+        if (nnWait || editing || rv) return;
+        var b = (sideBox = popEl(
+          'position:fixed;left:4%;right:4%;top:30%;z-index:20;background:#000e;border:3px solid #fc6;border-radius:14px;padding:18px;text-align:center;font-size:min(9vw,48px);font-weight:900;pointer-events:none',
+          '<div>☗先手:' + plName(0) + '</div><div>☖後手:' + plName(1) + '</div>'
+        ));
+        setTimeout(function () {
+          b.remove();
+        }, 2500);
+      }
+
+      function pvText(pv) {
+        var sp = P, sh = hist, out = [];
+        P = clonePos(sp);
+        hist = sh.slice();
+        try {
+          for (var i = 0; i < Math.min(pv.length, 7); i++) {
+            if (!/^([1-9][a-i]|[PLNSGBR]\*)[1-9][a-i]\+?$/.test(pv[i])) break;
+            var m = u2m(pv[i]);
+            if (legal(P).indexOf(m) < 0) break;
+            out.push((P.side ? '△' : '▲') + mvT(m, 0, 1));
+            make(P, m);
+            hist.push({ m: m });
+          }
+        } finally {
+          P = sp;
+          hist = sh;
+        }
+        return out.slice(1).join(' ');
+      }
+
+      /* 4. 棋力診断 */
+      var RANK = [[25, '七段以上'], [40, '六段'], [55, '五段'], [70, '四段'], [90, '三段'], [110, '二段'], [135, '初段'], [165, '1級'], [200, '2級'], [240, '3級'], [290, '4級'], [350, '5級'], [420, '6級'], [500, '7級'], [1e9, '8級以下']];
+      var box, stop = 0, running = 0;
+
+      function avg(a) {
+        return a.length ? a.reduce(function (s, v) { return s + v; }, 0) / a.length : null;
+      }
+      function rank(l) {
+        return RANK.filter(function (r) { return l <= r[0]; })[0][1];
+      }
+      function score(l) {
+        return l === null ? null : Math.round(100 * Math.exp(-l / 300));
+      }
+      function clamp(v) {
+        return Math.max(-2000, Math.min(2000, v));
+      }
+
+      function openDiag() {
+        g('menu').hidden = true;
+        box = popEl('position:fixed;inset:0;z-index:20;background:#1d1d1d;overflow-y:auto;touch-action:pan-y;padding:12px',
+          '<h3>棋力診断(平手のKIF)</h3><p>対象 <select id="dgS"><option value="0">先手</option><option value="1">後手</option></select> ' +
+          '1局面 <select id="dgT"><option value="500">0.5秒</option><option value="1000" selected>1秒</option><option value="3000">3秒</option></select></p>' +
+          '<p><input type="file" id="dgF"></p><button id="dgX">閉じる</button><div id="dgO" style="margin-top:10px;line-height:1.7"></div>');
+        g('dgX').onclick = function () {
+          stop = 1;
+          box.remove();
+        };
+        g('dgF').onchange = run;
+      }
+
+      async function run() {
+        var file = g('dgF').files[0];
+        if (!file || running) return;
+        var out = g('dgO'), me = +g('dgS').value, ms = +g('dgT').value;
+        if (nnWait) return (out.textContent = 'NN読込後にお試しください');
+        var game = kifParse(kifDecode(await file.arrayBuffer()), 2);
+        if (!game) return (out.textContent = '読み込めませんでした(平手のKIFのみ対応です)');
+        running = 1;
+        stop = 0;
+        var wasPaused = paused, wasClk = clk.on;
+        if (rvBatch) rvBatchStop('', 1);
+        paused = 1;
+        clk.on = 0;
+        yoStop();
+        var Q = newPos(), pos = [clonePos(Q)], ev = [], texts = [];
+        var sp = P, sh = hist;
+        P = clonePos(Q);
+        hist = [];
+        game.moves.forEach(function (m) {
+          texts.push((P.side ? '△' : '▲') + mvT(m, 0, 1));
+          make(P, m);
+          hist.push({ m: m });
+          pos.push(clonePos(P));
+        });
+        P = sp;
+        hist = sh;
+        for (var i = 0; i < pos.length && !stop; i++) {
+          out.textContent = '解析中 ' + (i + 1) + '/' + pos.length;
+          if (!legal(pos[i]).length) ev.push(-30000);
+          else ev.push(await new Promise(function (res) { anaOnce(pos[i], ms, res); }));
+        }
+        running = 0;
+        paused = wasPaused;
+        clk.on = wasClk;
+        if (!over && !paused && !editing) next();
+        if (!stop) out.innerHTML = report(game.moves, pos, ev, texts, me);
+      }
+
+      function report(moves, pos, ev, texts, me) {
+        var all = [], open = [], mid = [], end = [], atk_ = [], def = [], bad = [];
+        var mateN = 0, mateOk = 0, winN = 0, winOk = 0, aggr = 0, guard = 0;
+        moves.forEach(function (m, i) {
+          var Q = pos[i];
+          if (Q.side !== me || ev[i] === null || ev[i + 1] === null) return;
+          var b = ev[i], a = -ev[i + 1];
+          var loss = Math.max(0, clamp(b) - clamp(a));
+          all.push(loss);
+          (i < 30 ? open : i < 80 ? mid : end).push(loss);
+          var inCheck = atk(Q, Q.k[me], me ^ 1);
+          if (inCheck || b <= -200) def.push(loss);
+          var to = (m >> 7) & 127, rank_ = me ? 9 - (to % 9) : (to % 9) + 1;
+          var k = Q.k[me];
+          var near = Math.max(Math.abs(((to / 9) | 0) - ((k / 9) | 0)), Math.abs((to % 9) - (k % 9))) <= 2;
+          var check = atk(pos[i + 1], pos[i + 1].k[me ^ 1], me);
+          if (check || rank_ <= 4) {
+            aggr++;
+            atk_.push(loss);
+          } else if (i >= 20 && near) guard++;
+          if (b >= 29000) {
+            mateN++;
+            if (a >= 29000) mateOk++;
+          }
+          if (b >= 800 && b < 29000) {
+            winN++;
+            if (a >= 500) winOk++;
+          }
+          if (loss >= 200) bad.push([loss, i]);
+        });
+        if (!all.length) return '解析できる指し手がありませんでした';
+        var items = [
+          ['序盤力', score(avg(open)), '定跡と駒組みの確認'],
+          ['中盤力', score(avg(mid)), '次の一手で仕掛けと駒の働きを練習'],
+          ['終盤力', score(avg(end)), '必至と寄せの問題'],
+          ['攻めの正確さ', score(avg(atk_)), '手筋と攻めの継続の練習'],
+          ['受けの力', score(avg(def)), '相手の狙いを確認してから指す'],
+          ['詰まし力', mateN ? Math.round((mateOk * 100) / mateN) : null, '詰将棋(3〜7手)'],
+          ['勝ち切る力', winN ? Math.round((winOk * 100) / winN) : null, '優勢時は安全な手を選ぶ'],
+          ['安定感', Math.round(100 * (1 - Math.min(1, (bad.length / all.length) * 4))), '指す前に駒のただ取られを確認']
+        ];
+        var style = aggr > guard * 1.8 ? '攻め将棋' : guard > aggr * 0.9 ? '受け将棋' : 'バランス型';
+        var known = items.filter(function (x) { return x[1] !== null; }).sort(function (x, y) { return y[1] - x[1]; });
+        var h = '<h3>' + (me ? '後手' : '先手') + ':' + rank(avg(all)) + '相当(目安)</h3>' +
+          '<div>棋風:' + style + '(攻めの手' + aggr + ' / 受けの手' + guard + ')</div>' +
+          '<div>平均損失 ' + Math.round(avg(all)) + 'cp / ' + all.length + '手</div>';
+        items.forEach(function (x) {
+          h += '<div>' + x[0] + ':' + (x[1] === null ? '判定できる場面なし' : x[1] + '点<div style="background:#4c8;height:6px;width:' + x[1] + '%"></div>') + '</div>';
+        });
+        h += '<p>得意:' + known.slice(0, 2).map(function (x) { return x[0]; }).join('、') + '</p>';
+        h += '<p>不足:' + known.slice(-2).map(function (x) { return x[0] + '(' + x[2] + ')'; }).join('、') + '</p>';
+        h += '<b>大きなミス</b>' + bad.sort(function (x, y) { return y[0] - x[0]; }).slice(0, 5).map(function (x) {
+          return '<div>' + (x[1] + 1) + '手目 ' + texts[x[1]] + '(-' + Math.round(x[0]) + 'cp)</div>';
+        }).join('');
+        return h;
       }
 
       /* --- 初期化 --- */
