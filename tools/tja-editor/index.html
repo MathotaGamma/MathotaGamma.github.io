@@ -1,4 +1,11 @@
 <!DOCTYPE html>
+<!--
+  taiko_v1.html(元のファイルからの差分)
+  ・TJAの文字コードを自動判定(UTF-8 / UTF-16 / Shift_JIS)、出力はBOM付きUTF-8
+  ・WAVE: を「タイトル名.wav」に自動設定し、音源は常にWAVで出力(無音もWAV。lamejsは削除)
+  ・オフセット調整モードを追加(波形、音符、ドン/カッ音)
+  ・倍速を繰り返し適用した場合、音源にも累積倍率を反映
+-->
 <html lang="ja">
   <head>
     <meta charset="utf-8">
@@ -7,666 +14,602 @@
     <script type="module" src="/statics/main-script.js"></script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
-      :root {
-        --bg: #0f172a;
-        --panel: #111827;
-        --muted: #94a3b8;
-        --text: #e5e7eb;
-        --accent: #22d3ee;
-        --accent-2: #60a5fa;
-        --border: #1f2937;
-        --chip: #0b1220;
-      }
-
+      :root { --bg: #0f172a; --muted: #94a3b8; --text: #e5e7eb; --accent: #22d3ee; --accent-2: #60a5fa; --border: #1f2937; --chip: #0b1220; }
       * { box-sizing: border-box; }
-
-      html, body {
-        margin: 0;
-        padding: 0;
-        height: 100%;
-        background: radial-gradient(1000px 600px at 20% -10%, #0b1220, #050816 60%), var(--bg);
-        color: var(--text);
-        font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Helvetica Neue", Arial, "Apple Color Emoji", "Segoe UI Emoji";
-      }
-
-      /* レイアウト */
-      .container {
-        display: grid;
-        grid-template-rows: auto 1fr;
-        height: 100%;
-      }
-
-      header#head {
-        width: 100%;
-        height: auto;
-        position: sticky;
-        top: 0;
-        z-index: 10;
-        background: linear-gradient(180deg, rgba(10,14,25,0.9), rgba(10,14,25,0.6));
-        backdrop-filter: blur(8px);
-        border-bottom: 1px solid var(--border);
-      }
-
-      .toolbar {
-        max-width: 1200px;
-        margin: 0 auto;
-        padding: 12px 16px;
-        display: grid;
-        gap: 12px;
-        grid-template-columns: 1fr;
-      }
-
+      html, body { margin: 0; padding: 0; height: 100%; background: radial-gradient(1000px 600px at 20% -10%, #0b1220, #050816 60%), var(--bg); color: var(--text); font-family: system-ui, -apple-system, "Noto Sans JP", "Hiragino Sans", sans-serif; }
+      .container { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+      header#head { width: 100%; position: sticky; top: 0; z-index: 10; background: rgba(10,14,25,0.85); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); }
+      .toolbar { max-width: 1200px; margin: 0 auto; padding: 12px 16px; display: grid; gap: 12px; grid-template-columns: 1fr; }
       @media (min-width: 900px) {
-        .toolbar {
-          grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.2fr) minmax(240px, 0.8fr);
-          align-items: start;
-        }
+        .toolbar { grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.2fr) minmax(240px, 0.8fr); align-items: start; }
       }
-
-      .card {
-        background: linear-gradient(180deg, rgba(18,24,38,0.9), rgba(15,20,32,0.9));
-        border: 1px solid var(--border);
-        border-radius: 16px;
-        padding: 12px;
-        box-shadow: 0 10px 30px rgba(0,0,0,0.25);
-      }
-
-      .row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        align-items: center;
-      }
-
-      .col {
-        display: grid;
-        gap: 10px;
-      }
-
-      label {
-        font-size: 12px;
-        color: var(--muted);
-      }
-
-      input[type="file"],
-      select,
-      input[type="text"],
-      input[type="number"],
-      input[type="range"],
-      button {
-        height: 40px;
-        border-radius: 10px;
-        border: 1px solid var(--border);
-        background: #0b1220;
-        color: var(--text);
-        padding: 8px 12px;
-        outline: none;
-      }
-
-      input[type="range"] {
-        height: 28px;
-      }
-
-      button {
-        background: linear-gradient(90deg, var(--accent), var(--accent-2));
-        color: #0b1220;
-        font-weight: 700;
-        border: none;
-        cursor: pointer;
-        box-shadow: 0 4px 14px rgba(34, 211, 238, 0.25);
-      }
-
-      button.ghost {
-        background: #0b1220;
-        color: var(--text);
-        border: 1px solid var(--border);
-        box-shadow: none;
-      }
-
-      .chip {
-        padding: 6px 10px;
-        border-radius: 999px;
-        border: 1px solid var(--border);
-        background: var(--chip);
-        color: var(--muted);
-        font-size: 12px;
-      }
-
-      .stack {
-        display: grid;
-        gap: 6px;
-      }
-
-      .area-wrap {
-        max-width: 1200px;
-        margin: 12px auto 20px;
-        padding: 0 16px 16px;
-      }
-
-      textarea.text {
-        width: 100%;
-        height: calc(100vh - 240px);
-        min-height: 320px;
-        border-radius: 16px;
-        border: 1px solid var(--border);
-        background: #0b1220;
-        padding: 12px 14px;
-        font-size: 14px;
-        line-height: 1.6;
-        resize: vertical;
-        outline: none;
-        color: var(--text);
-      }
-
-      /* ドロップダウン（アクセシブルに） */
-      details {
-        background: linear-gradient(180deg, rgba(18,24,38,0.9), rgba(15,20,32,0.9));
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        padding: 8px 10px;
-      }
-
-      summary {
-        list-style: none;
-        cursor: pointer;
-        user-select: none;
-        outline: none;
-      }
-      summary::-webkit-details-marker { display: none; }
-
-      .menu {
-        margin-top: 8px;
-        display: grid;
-        gap: 10px;
-      }
-
-      small.help {
-        color: var(--muted);
-        font-size: 11px;
-      }
+      .card, details { background: #121826; border: 1px solid var(--border); border-radius: 14px; padding: 10px 12px; }
+      .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+      .col, .menu { display: grid; gap: 10px; }
+      .menu { margin-top: 8px; }
+      .stack { display: grid; gap: 6px; flex: 1 1 160px; }
+      label, small.help { font-size: 12px; color: var(--muted); }
+      input, select, button { height: 40px; border-radius: 10px; border: 1px solid var(--border); background: var(--chip); color: var(--text); padding: 8px 12px; }
+      input[type="range"] { height: 28px; padding: 0; }
+      button, input[type="button"] { background: linear-gradient(90deg, var(--accent), var(--accent-2)); color: #0b1220; font-weight: 700; border: none; cursor: pointer; }
+      button.ghost { background: var(--chip); color: var(--text); border: 1px solid var(--border); }
+      summary { cursor: pointer; }
+      .area-wrap { width: 100%; max-width: 1200px; margin: 12px auto 20px; padding: 0 16px 16px; }
+      textarea.text { width: 100%; height: calc(100vh - 240px); min-height: 320px; border-radius: 16px; border: 1px solid var(--border); background: var(--chip); color: var(--text); padding: 12px 14px; font-size: 14px; line-height: 1.6; resize: vertical; }
+      #adjust { position: fixed; inset: 0; z-index: 100; background: var(--bg); overflow: auto; padding: 12px; display: grid; gap: 10px; align-content: start; }
+      #adjust[hidden] { display: none; }
+      #view { width: 100%; height: 320px; touch-action: none; background: var(--chip); border-radius: 12px; }
+      #offsetInput { width: 120px; font-size: 18px; }
+      #seek { width: 100%; }
     </style>
-
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.0/FileSaver.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.0/lame.min.js"></script>
   </head>
   <body>
     <div class="container">
       <header id="head">
         <nav class="breadcrumb"></nav>
         <div class="toolbar">
-          <!-- 左：ファイルとエクスポート -->
           <div class="card col">
+            <label for="file">音源ファイル(.mp3 / .ogg / .wav)</label>
+            <input class="inp" id="file" type="file" accept=".mp3,.ogg,.wav">
+            <label for="Select">出力種別</label>
+            <select id="Select">
+              <option value="user" selected>User</option>
+              <option value="Silent">無音ファイル</option>
+            </select>
             <div class="row">
-              <div class="stack" style="flex:1 1 240px; min-width:220px;">
-                <label>音源ファイル（.mp3 / .ogg）</label>
-                <input class="inp" id="file" type="file" accept=".mp3,.ogg,.wav" />
-                <small class="help">読み込んだ音源は、倍速適用後にWAVへ書き出してZIPに入ります。</small>
-              </div>
-            </div>
-            <div class="row" style="margin-top:6px;">
-              <div class="stack" style="flex:1 1 220px; min-width:200px;">
-                <label>出力種別</label>
-                <select id="Select">
-                  <option value="user" selected>User</option>
-                  <option value="Silent">無音ファイル</option>
-                </select>
-              </div>
-              <div class="row" style="gap:10px; margin-left:auto;">
-                <button type="button" id="finishBtn">FINISH（ZIP生成）</button>
-                <button type="button" class="ghost" id="clearCacheBtn">ローカル一時保存クリア</button>
-              </div>
+              <button type="button" id="finishBtn">FINISH(ZIP生成)</button>
+              <button type="button" id="adjustBtn">オフセット調整</button>
+              <button type="button" class="ghost" id="clearCacheBtn">一時保存クリア</button>
             </div>
           </div>
-
-          <!-- 中央：倍速・ランダム・TJA確認 -->
           <div class="card col">
-            <div class="row" style="gap:12px;">
-              <span class="chip">その他のツール</span>
-            </div>
-
             <details>
               <summary>Random 生成の設定</summary>
               <div class="menu">
                 <div class="row">
-                  <label id="L_label" style="min-width:110px;">長さ:060秒</label>
-                  <input type="range" id="L" value="60" min="1" max="300" step="1" style="flex:1;">
+                  <label id="L_label" for="L">長さ:060秒</label>
+                  <input type="range" id="L" value="60" min="1" max="300" style="flex:1;">
                 </div>
                 <div class="row">
-                  <input type="text" id="Random" placeholder="小節の分割数,小節数" value="16,4" style="flex:1; max-width:260px;">
-                  <input type="button" onclick="Random();" id="Random_but" value="Random生成" style="width:130px;">
+                  <input type="text" id="Random" value="16,4" placeholder="小節の分割数,小節数">
+                  <input type="button" onclick="Random();" id="Random_but" value="Random生成">
                 </div>
               </div>
             </details>
-
             <details>
               <summary>TJAを読み込む</summary>
               <div class="menu">
                 <input id="tjaFile" type="file" accept=".tja,.txt">
-                <small class="help">読み込むと内容を表示領域に取り込みます。</small>
+                <small class="help" id="encInfo">文字コードは自動判定します。</small>
               </div>
             </details>
-
             <details open>
-              <summary>倍速適用（BPM・BPMCHANGE・音源）</summary>
+              <summary>倍速適用(BPM・BPMCHANGE・音源)</summary>
               <div class="menu">
                 <div class="row">
-                  <div class="stack" style="flex:1 1 160px; max-width:200px;">
+                  <div class="stack">
                     <label for="speed">倍速倍率</label>
                     <input type="number" id="speed" value="1.00" step="0.05" min="0.10">
                   </div>
-                  <div class="stack" style="flex:1 1 180px; max-width:240px;">
-                    <label for="speedFmt">小数点桁（BPM表記）</label>
-                    <input type="number" id="speedFmt" value="3" step="1" min="0" max="6">
+                  <div class="stack">
+                    <label for="speedFmt">小数点桁(BPM表記)</label>
+                    <input type="number" id="speedFmt" value="3" min="0" max="6">
                   </div>
-                  <div class="row" style="gap:10px; margin-left:auto;">
-                    <button type="button" id="applySpeedBtn">倍速を適用</button>
-                    <button type="button" class="ghost" id="revertBtn">TJAと音源を元に戻す</button>
-                  </div>
+                </div>
+                <div class="row">
+                  <button type="button" id="applySpeedBtn">倍速を適用</button>
+                  <button type="button" class="ghost" id="revertBtn">元に戻す</button>
                 </div>
               </div>
             </details>
           </div>
-
-          <!-- 右：メモなど -->
           <div class="card col">
-            <div class="stack">
-              <span class="chip">ヒント</span>
-              <small class="help">・TJA冒頭の <code>TITLE:</code> がZIP名に使われます。<br>・<code>WAVE:</code> 行のファイル名で音源をZIPに入れます。拡張子がない場合は自動補完します。</small>
-            </div>
+            <small class="help">・<code>TITLE:</code> がZIP名と音源名になります。<br>・<code>WAVE:</code> は「タイトル名.wav」に自動で書き換わります。</small>
           </div>
         </div>
       </header>
-
       <div class="area-wrap">
         <textarea id="text" class="text"></textarea>
       </div>
     </div>
 
+    <div id="adjust" hidden>
+      <div class="row">
+        <button type="button" class="ghost" id="closeBtn">戻る</button>
+        <select id="course" aria-label="コース"></select>
+        <button type="button" id="playBtn">再生</button>
+        <button type="button" id="saveOffsetBtn">OFFSETをTJAに反映</button>
+      </div>
+      <canvas id="view"></canvas>
+      <input type="range" id="seek" min="0" step="0.01" value="0" aria-label="再生位置">
+      <div class="row">
+        <label for="offsetInput">OFFSET(秒)</label>
+        <input type="number" id="offsetInput" step="0.001">
+        <button type="button" class="ghost" data-d="-0.1">-0.1</button>
+        <button type="button" class="ghost" data-d="-0.01">-0.01</button>
+        <button type="button" class="ghost" data-d="-0.001">-0.001</button>
+        <button type="button" class="ghost" data-d="0.001">+0.001</button>
+        <button type="button" class="ghost" data-d="0.01">+0.01</button>
+        <button type="button" class="ghost" data-d="0.1">+0.1</button>
+      </div>
+      <div class="row">
+        <label>拡大 <input type="range" id="zoom" min="80" max="1200" value="300"></label>
+        <label>音源 <input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.7"></label>
+        <label>打音 <input type="range" id="hitVol" min="0" max="1" step="0.05" value="0.8"></label>
+      </div>
+      <small class="help">音符が音より早いときはOFFSETを減らし、遅いときは増やします。波形を左右にドラッグしても調整できます。#SCROLLは表示に反映しません。</small>
+    </div>
+
     <script>
-      // ====== 参照 ======
-      const text_id = document.getElementById('text');
-      const LRange = document.getElementById('L');
-      const LLabel = document.getElementById('L_label');
-      const fileInput = document.getElementById('file');
-      const tjaFile = document.getElementById('tjaFile');
-      const applySpeedBtn = document.getElementById('applySpeedBtn');
-      const revertBtn = document.getElementById('revertBtn');
-      const finishBtn = document.getElementById('finishBtn');
-      const clearCacheBtn = document.getElementById('clearCacheBtn');
-
-      // 倍速適用後の音源を保持（ZIP時に利用）
+      const $ = (id) => document.getElementById(id);
+      const text_id = $('text');
+      const fileInput = $('file');
       let processedAudioBlob = null;
-      let processedAudioName = null;
-      let originalAudioFile = null; // 差し替え/復元用
-      let originalTjaText = null;   // 差し替え/復元用
+      let originalTjaText = null;
+      let totalRate = 1;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      let actx = null;
+      const getCtx = () => actx || (actx = new AC());
 
-      // 初期テンプレート
-      text_id.value = `TITLE:??
-SUBTITLE:??
-BPM:??
-WAVE:??
-OFFSET:??
-SONGVOL:100
-SEVOL:100
-DEMOSTART:??
-SCOREMODE:1
+      text_id.value = ['TITLE:??', 'SUBTITLE:??', 'BPM:??', 'WAVE:??', 'OFFSET:??', 'SONGVOL:100', 'SEVOL:100', 'DEMOSTART:??', 'SCOREMODE:1', '', 'COURSE:Oni', 'LEVEL:??', 'BALOON:??', 'SCOREINIT:440', 'SCOREDIFF:120', '', '#START', '', '#END', ''].join('\n');
 
-COURSE:Oni
-LEVEL:??
-BALOON:??
-SCOREINIT:440
-SCOREDIFF:120
+      const save = () => localStorage.setItem('text', text_id.value);
+      const saved = localStorage.getItem('text');
+      if (saved != null && confirm('前回の内容を復元しますか?')) text_id.value = saved;
 
-#START
+      const header = (key, src = text_id.value) => {
+        const m = src.match(new RegExp('^' + key + '[ \\t]*:(.*)$', 'm'));
+        return m ? m[1].trim() : '';
+      };
+      const getTitle = () => header('TITLE').replace(/[\\/:*?"<>|]/g, '_') || 'output';
 
-#END
-`;
+      function syncWave() {
+        const title = header('TITLE');
+        if (!title || title === '??') return;
+        const line = `WAVE:${getTitle()}.wav`;
+        const src = text_id.value;
+        const next = /^WAVE[ \t]*:.*$/m.test(src)
+          ? src.replace(/^WAVE[ \t]*:[^\r\n]*/m, () => line)
+          : src.replace(/^TITLE[^\r\n]*/m, (m) => `${m}\n${line}`);
+        if (next !== src) text_id.value = next;
+        save();
+      }
+      text_id.addEventListener('input', save);
+      text_id.addEventListener('change', syncWave);
 
-      // ローカルストレージ復元
-      (function restore() {
-        const t = localStorage.getItem('text');
-        if (t != null) {
-          if (confirm('前回の内容を復元しますか？')) {
-            text_id.value = t;
-          }
-        }
-      })();
-
-      // 入力保存
-      text_id.addEventListener('input', () => {
-        localStorage.setItem('text', text_id.value);
-      });
-
-      clearCacheBtn.addEventListener('click', () => {
+      $('clearCacheBtn').onclick = () => {
         localStorage.removeItem('text');
         alert('ローカル一時保存を削除しました。');
-      });
+      };
+      $('L').oninput = () => {
+        $('L_label').textContent = `長さ:${$('L').value.padStart(3, '0')}秒`;
+      };
 
-      // ラベル同期
-      LRange.addEventListener('input', () => {
-        LLabel.innerText = '長さ:' + String(LRange.value).padStart(3, '0') + '秒';
-      });
-
-      // Random 生成
       function Random() {
-        const parts = document.getElementById('Random').value.split(',');
-        const split = parseInt(parts[0] || '0', 10);
-        const bars = parseInt(parts[1] || '0', 10);
-        if (!Number.isFinite(split) || !Number.isFinite(bars) || split <= 0 || bars <= 0) {
+        const [split, bars] = $('Random').value.split(',').map((v) => parseInt(v, 10));
+        if (!(split > 0 && bars > 0)) {
           alert('「小節の分割数,小節数」を正しく入力してください。');
           return;
         }
-        let t_k = '';
+        let out = '';
         for (let k = 0; k < bars; k++) {
-          for (let k0 = 0; k0 < split; k0++) {
-            t_k += Math.floor(Math.random() * 5);
-          }
-          t_k += ',\n';
+          for (let i = 0; i < split; i++) out += Math.floor(Math.random() * 5);
+          out += ',\n';
         }
-        alert(t_k);
+        alert(out);
       }
-      window.Random = Random; // buttonから参照
 
-      // TJAファイル読み込み
-      tjaFile.addEventListener('change', function (event) {
-        const file = event.target.files[0];
-        if (!file) {
-          alert('ファイルが選択されていません');
-          return;
+      function decodeText(buf) {
+        const b = new Uint8Array(buf);
+        const dec = (enc, fatal) => new TextDecoder(enc, { fatal }).decode(b);
+        if (b[0] === 0xff && b[1] === 0xfe) return ['UTF-16LE', dec('utf-16le')];
+        if (b[0] === 0xfe && b[1] === 0xff) return ['UTF-16BE', dec('utf-16be')];
+        try {
+          return ['UTF-8', dec('utf-8', true)];
+        } catch (e) {
+          return ['Shift_JIS', dec('shift_jis')];
         }
-        const reader = new FileReader();
-        reader.readAsText(file, 'UTF-8');
-        reader.onload = function () {
-          const fileContent = reader.result;
-          if (confirm('現在のテキストを置き換えますか？')) {
-            text_id.value = fileContent;
-            localStorage.setItem('text', text_id.value);
+      }
+
+      $('tjaFile').onchange = async (ev) => {
+        const file = ev.target.files[0];
+        if (!file) return;
+        try {
+          const [enc, content] = decodeText(await file.arrayBuffer());
+          if (confirm(`現在のテキストを置き換えますか?(${enc})`)) {
+            text_id.value = content.replace(/\r\n?/g, '\n');
+            originalTjaText = null;
+            totalRate = 1;
+            processedAudioBlob = null;
+            syncWave();
+            save();
+            $('encInfo').textContent = `読み込み:${enc}`;
           }
-        };
-        reader.onerror = function () {
+        } catch (e) {
           alert('ファイルの読み込み中にエラーが発生しました');
-        };
-      });
-
-      // ====== 無音MP3生成（既存機能の整備：Promiseで返却） ======
-      async function generateSilentMp3(durationSec) {
-        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-        const sampleRate = 44100;
-        const duration = Math.max(1, parseInt(durationSec || '60', 10));
-        const numOfChannels = 1;
-        const frameCount = sampleRate * duration;
-
-        const silentBuffer = audioContext.createBuffer(numOfChannels, frameCount, sampleRate);
-        const buffer = silentBuffer.getChannelData(0);
-        // buffer は既に 0（無音）
-
-        const mp3Encoder = new lamejs.Mp3Encoder(numOfChannels, sampleRate, 128);
-        const mp3Data = [];
-        const maxSamples = 1152;
-
-        for (let i = 0; i < buffer.length; i += maxSamples) {
-          const samples = buffer.subarray(i, i + maxSamples);
-          const mp3buf = mp3Encoder.encodeBuffer(samples);
-          if (mp3buf.length > 0) mp3Data.push(mp3buf);
         }
-        const endBuf = mp3Encoder.flush();
-        if (endBuf.length > 0) mp3Data.push(endBuf);
+        ev.target.value = '';
+      };
 
-        const blob = new Blob(mp3Data, { type: 'audio/mp3' });
-        return blob;
-      }
+      fileInput.onchange = () => {
+        processedAudioBlob = null;
+        totalRate = 1;
+      };
 
-      // ====== AudioBuffer -> WAV Blob 変換 ======
-      function bufferToWave(abuffer, len) {
-        const numOfChan = abuffer.numberOfChannels;
-        const length = len * numOfChan * 2 + 44;
-        const buffer = new ArrayBuffer(length);
-        const view = new DataView(buffer);
-        const channels = [];
-        const sampleRate = abuffer.sampleRate;
-        let offset = 0;
-        let pos = 0;
-
-        function setUint16(data) { view.setUint16(pos, data, true); pos += 2; }
-        function setUint32(data) { view.setUint32(pos, data, true); pos += 4; }
-
-        setUint32(0x46464952); // "RIFF"
-        setUint32(length - 8);
-        setUint32(0x45564157); // "WAVE"
-        setUint32(0x20746d66); // "fmt "
-        setUint32(16);
-        setUint16(1);
-        setUint16(numOfChan);
-        setUint32(sampleRate);
-        setUint32(sampleRate * 2 * numOfChan);
-        setUint16(numOfChan * 2);
-        setUint16(16);
-        setUint32(0x61746164); // "data"
-        setUint32(length - pos - 4);
-
-        for (let i = 0; i < numOfChan; i++) {
-          channels.push(abuffer.getChannelData(i));
-        }
-
-        while (pos < length) {
-          for (let i = 0; i < numOfChan; i++) {
-            const sample = Math.max(-1, Math.min(1, channels[i][offset]));
-            view.setInt16(pos, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-            pos += 2;
-          }
-          offset++;
-        }
-
-        return new Blob([buffer], { type: 'audio/wav' });
-      }
-
-      // ====== 倍速レンダリング（ピッチも上がる通常の倍速） ======
-      async function renderSpeedChangedAudio(file, rate) {
-        // 元ファイルのArrayBuffer
-        const arrayBuffer = await file.arrayBuffer();
-
-        // デコード
-        const actx = new (window.AudioContext || window.webkitAudioContext)();
-        const decoded = await actx.decodeAudioData(arrayBuffer);
-
-        // 出力長は もとの長さ / rate
-        const newLength = Math.max(1, Math.floor(decoded.length / rate));
-        const sampleRate = decoded.sampleRate;
-        const offline = new OfflineAudioContext(decoded.numberOfChannels, newLength, sampleRate);
-
-        const src = offline.createBufferSource();
-        src.buffer = decoded;
-        src.playbackRate.value = rate;
-        src.connect(offline.destination);
-        src.start(0);
-
-        const rendered = await offline.startRendering();
-        const wavBlob = bufferToWave(rendered, rendered.length);
-
-        // ファイル名はWAVに変更
-        const newName = file.name.replace(/\.(mp3|ogg|wav)$/i, '') + `_${rate.toFixed(2)}x.wav`;
-        return { blob: wavBlob, name: newName };
-      }
-
-      // ====== TJAテキスト：OFFSET / BPM / #BPMCHANGE 倍率適用 ======
-      function applySpeedToTjaText(srcText, rate, decimals) {
-        const fmt = (num) => {
-          if (!Number.isFinite(num)) return num;
-          const factor = Math.pow(10, decimals);
-          return Math.round(num * factor) / factor;
-        };
-
-        const lines = srcText.split('\n');
-
-        for (let i = 0; i < lines.length; i++) {
-          const m = lines[i].match(/^OFFSET\s*:?\s*([+-]?\d+(?:\.\d+)?)/i);
-          if (m) {
-            const val = parseFloat(m[1]);
-            if (Number.isFinite(val)) {
-              lines[i] = `OFFSET:${fmt(val / rate)}`;
-            }
+      function bufferToWave(ab) {
+        const ch = ab.numberOfChannels;
+        const length = ab.length * ch * 2 + 44;
+        const view = new DataView(new ArrayBuffer(length));
+        const str = (p, s) => [...s].forEach((c, i) => view.setUint8(p + i, c.charCodeAt(0)));
+        str(0, 'RIFF');
+        view.setUint32(4, length - 8, true);
+        str(8, 'WAVEfmt ');
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, ch, true);
+        view.setUint32(24, ab.sampleRate, true);
+        view.setUint32(28, ab.sampleRate * ch * 2, true);
+        view.setUint16(32, ch * 2, true);
+        view.setUint16(34, 16, true);
+        str(36, 'data');
+        view.setUint32(40, length - 44, true);
+        const data = Array.from({ length: ch }, (_, i) => ab.getChannelData(i));
+        let pos = 44;
+        for (let n = 0; n < ab.length; n++) {
+          for (let i = 0; i < ch; i++, pos += 2) {
+            const s = Math.max(-1, Math.min(1, data[i][n]));
+            view.setInt16(pos, s < 0 ? s * 0x8000 : s * 0x7fff, true);
           }
         }
-
-        // BPM:xxx を置換（複数行対応）
-        for (let i = 0; i < lines.length; i++) {
-          const m = lines[i].match(/^BPM\s*:?\s*([+-]?\d+(?:\.\d+)?)/i);
-          if (m) {
-            const val = parseFloat(m[1]);
-            if (Number.isFinite(val)) {
-              lines[i] = `BPM:${fmt(val * rate)}`;
-            }
-          }
-        }
-
-        // #BPMCHANGE xxx を置換（複数行対応）
-        for (let i = 0; i < lines.length; i++) {
-          const m = lines[i].match(/^#BPMCHANGE\s*([+-]?\d+(?:\.\d+)?)/i);
-          if (m) {
-            const val = parseFloat(m[1]);
-            if (Number.isFinite(val)) {
-              lines[i] = `#BPMCHANGE ${fmt(val * rate)}`;
-            }
-          }
-        }
-
-        return lines.join('\n');
+        return new Blob([view], { type: 'audio/wav' });
       }
 
-      // ====== 倍速適用ボタン ======
-      applySpeedBtn.addEventListener('click', async () => {
-        const rate = parseFloat(document.getElementById('speed').value);
-        const decimals = Math.max(0, Math.min(6, parseInt(document.getElementById('speedFmt').value || '3', 10)));
+      const decodeAudio = async (blob) => getCtx().decodeAudioData(await blob.arrayBuffer());
 
-        if (!Number.isFinite(rate) || rate <= 0) {
+      async function renderAudio(file, rate) {
+        const src = await decodeAudio(file);
+        const off = new OfflineAudioContext(src.numberOfChannels, Math.max(1, Math.floor(src.length / rate)), src.sampleRate);
+        const node = off.createBufferSource();
+        node.buffer = src;
+        node.playbackRate.value = rate;
+        node.connect(off.destination);
+        node.start();
+        return bufferToWave(await off.startRendering());
+      }
+
+      function applySpeedToTja(src, rate, digits) {
+        const fmt = (n) => Math.round(n * 10 ** digits) / 10 ** digits;
+        return src
+          .replace(/^OFFSET[ \t]*:?[ \t]*([+-]?[\d.]+)/gim, (_, v) => `OFFSET:${fmt(v / rate)}`)
+          .replace(/^BPM[ \t]*:?[ \t]*([+-]?[\d.]+)/gim, (_, v) => `BPM:${fmt(v * rate)}`)
+          .replace(/^#BPMCHANGE[ \t]*([+-]?[\d.]+)/gim, (_, v) => `#BPMCHANGE ${fmt(v * rate)}`);
+      }
+
+      $('applySpeedBtn').onclick = async () => {
+        const rate = parseFloat($('speed').value);
+        const digits = Math.max(0, Math.min(6, parseInt($('speedFmt').value || '3', 10)));
+        if (!(rate > 0)) {
           alert('倍率は正の数で入力してください。');
           return;
         }
-
-        // 元データ退避（初回のみ）
         if (originalTjaText === null) originalTjaText = text_id.value;
-        if (originalAudioFile === null && fileInput.files && fileInput.files[0]) {
-          originalAudioFile = fileInput.files[0];
+        text_id.value = applySpeedToTja(text_id.value, rate, digits);
+        totalRate *= rate;
+        save();
+        const file = fileInput.files[0];
+        if (!file) {
+          alert(`音源が未選択のため、TJAのみ ${rate} 倍を適用しました。`);
+          return;
         }
+        try {
+          processedAudioBlob = await renderAudio(file, totalRate);
+          alert(`TJAと音源を適用しました(累計 ${totalRate.toFixed(2)} 倍)。`);
+        } catch (e) {
+          processedAudioBlob = null;
+          alert('音源の倍速処理に失敗しました。TJAのみ適用しました。');
+        }
+      };
 
-        // TJA適用
-        text_id.value = applySpeedToTjaText(text_id.value, rate, decimals);
-        localStorage.setItem('text', text_id.value);
-
-        // 音源適用（任意）
-        if (fileInput.files && fileInput.files[0]) {
-          try {
-            const { blob, name } = await renderSpeedChangedAudio(fileInput.files[0], rate);
-            processedAudioBlob = blob;
-            processedAudioName = name;
-            alert(`TJAと音源を ${rate} 倍で適用しました。音源はWAVで書き出されます。`);
-          } catch (e) {
-            console.error(e);
-            alert('音源の倍速処理中にエラーが発生しました。TJAのみ適用しました。');
-          }
-        } else {
-          alert(`音源ファイルが未選択のため、TJAのみ ${rate} 倍を適用しました。`);
-        }
-      });
-
-      // ====== 元に戻す ======
-      revertBtn.addEventListener('click', () => {
-        if (originalTjaText !== null) {
-          text_id.value = originalTjaText;
-          localStorage.setItem('text', text_id.value);
-        }
-        if (originalAudioFile !== null) {
-          // 入力を元ファイルに戻す
-          const dt = new DataTransfer();
-          dt.items.add(originalAudioFile);
-          fileInput.files = dt.files;
-        }
+      $('revertBtn').onclick = () => {
+        if (originalTjaText !== null) text_id.value = originalTjaText;
+        originalTjaText = null;
         processedAudioBlob = null;
-        processedAudioName = null;
+        totalRate = 1;
+        save();
         alert('TJAと音源を元に戻しました。');
+      };
+
+      $('finishBtn').onclick = async () => {
+        try {
+          syncWave();
+          const zip = new JSZip();
+          const title = getTitle();
+          zip.file(`${title}.tja`, '\ufeff' + text_id.value);
+          if ($('Select').value === 'Silent') {
+            const silent = getCtx().createBuffer(1, 44100 * Number($('L').value), 44100);
+            zip.file(`${title}.wav`, bufferToWave(silent));
+          } else if (fileInput.files[0]) {
+            const file = fileInput.files[0];
+            const wav = processedAudioBlob || (/\.wav$/i.test(file.name) ? file : bufferToWave(await decodeAudio(file)));
+            zip.file(`${title}.wav`, wav);
+          }
+          saveAs(await zip.generateAsync({ type: 'blob' }), `${title}.zip`);
+        } catch (e) {
+          console.error(e);
+          alert('ZIPの生成に失敗しました。音源ファイルを確認してください。');
+        }
+      };
+
+      // ====== オフセット調整 ======
+      let courses = [], notes = [], bars = [], audio = null, peaks = null;
+      let offset = 0, pos = 0, startAt = 0, playing = false, nextHit = 0, sources = [];
+      let musicGain, hitGain, dragX = null;
+      const PEAK_RATE = 1000;
+
+      function parseCourses(src) {
+        const list = [];
+        let name = 'Oni', body = null;
+        for (const raw of src.split('\n')) {
+          const line = raw.split('//')[0].trim();
+          if (/^COURSE\s*:/i.test(line)) name = line.split(':')[1].trim();
+          else if (/^#START/i.test(line)) body = [];
+          else if (/^#END/i.test(line) && body) {
+            list.push({ name, body });
+            body = null;
+          } else if (body && line) body.push(line);
+        }
+        return list;
+      }
+
+      function parseChart(body) {
+        notes = [];
+        bars = [];
+        let bpm = parseFloat(header('BPM')) || 120, beats = 4, t = 0, measure = [], branch = '';
+        const useBranch = body.some((l) => /^#M\b/i.test(l)) ? 'M' : 'N';
+        const flush = () => {
+          const count = measure.reduce((n, v) => n + (typeof v === 'string' ? 1 : 0), 0);
+          const length = beats;
+          bars.push(t);
+          for (const v of measure) {
+            if (typeof v !== 'string') {
+              if (v.cmd === 'BPMCHANGE') bpm = v.val || bpm;
+              if (v.cmd === 'DELAY') t += v.val || 0;
+              continue;
+            }
+            if (v === '8' && notes.length) notes[notes.length - 1].end = t;
+            else if (v > '0' && v < '8') notes.push({ t, type: v });
+            t += (length / count) * 60 / bpm;
+          }
+          if (!count) t += length * 60 / bpm;
+          measure = [];
+        };
+        for (const line of body) {
+          if (line[0] === '#') {
+            const [cmd, arg = ''] = line.slice(1).toUpperCase().split(/\s+/);
+            if (cmd === 'N' || cmd === 'E' || cmd === 'M') branch = cmd;
+            else if (cmd === 'BRANCHSTART' || cmd === 'BRANCHEND') branch = '';
+            else if (branch && branch !== useBranch) continue;
+            else if (cmd === 'MEASURE') {
+              const [a, b] = arg.split('/').map(Number);
+              if (a && b) beats = 4 * a / b;
+            } else measure.push({ cmd, val: parseFloat(arg) });
+          } else if (!branch || branch === useBranch) {
+            for (const c of line) {
+              if (/\d/.test(c)) measure.push(c);
+              else if (c === ',') flush();
+            }
+          }
+        }
+      }
+
+      const noteTime = (n) => n.t - offset;
+      const now = () => playing ? pos + getCtx().currentTime - startAt : pos;
+      const duration = () => Math.max(audio ? audio.duration : 0, (bars[bars.length - 1] || 0) - offset + 4);
+
+      function resetHits() {
+        const t = now();
+        nextHit = notes.findIndex((n) => noteTime(n) >= t);
+        if (nextHit < 0) nextHit = notes.length;
+      }
+
+      function hit(type, when) {
+        const c = getCtx();
+        const osc = c.createOscillator();
+        const env = c.createGain();
+        const ka = type === '2' || type === '4';
+        osc.type = ka ? 'square' : 'sine';
+        osc.frequency.setValueAtTime(ka ? 1100 : 180, when);
+        osc.frequency.exponentialRampToValueAtTime(ka ? 800 : 60, when + 0.08);
+        env.gain.setValueAtTime(ka ? 0.5 : 1, when);
+        env.gain.exponentialRampToValueAtTime(0.001, when + (ka ? 0.05 : 0.14));
+        osc.connect(env).connect(hitGain);
+        osc.start(when);
+        osc.stop(when + 0.15);
+        sources.push(osc);
+        osc.onended = () => { sources = sources.filter((s) => s !== osc); };
+      }
+
+      function stop() {
+        pos = now();
+        playing = false;
+        sources.forEach((s) => s.stop());
+        sources = [];
+        $('playBtn').textContent = '再生';
+      }
+
+      function play() {
+        const c = getCtx();
+        c.resume();
+        if (pos >= duration()) pos = 0;
+        startAt = c.currentTime + 0.05;
+        playing = true;
+        if (audio && pos < audio.duration) {
+          const src = c.createBufferSource();
+          src.buffer = audio;
+          src.connect(musicGain);
+          src.start(startAt, pos);
+          sources.push(src);
+        }
+        resetHits();
+        $('playBtn').textContent = '停止';
+      }
+
+      function schedule() {
+        if (!playing) return;
+        const t = now();
+        while (nextHit < notes.length && noteTime(notes[nextHit]) < t + 0.1) {
+          const n = notes[nextHit++];
+          const when = startAt + noteTime(n) - pos;
+          if (when >= getCtx().currentTime - 0.02) hit(n.type, when);
+        }
+        if (t >= duration()) stop();
+      }
+      setInterval(schedule, 20);
+
+      function draw() {
+        if ($('adjust').hidden) return;
+        const cv = $('view'), g = cv.getContext('2d'), dpr = devicePixelRatio || 1;
+        const w = cv.clientWidth, h = cv.clientHeight;
+        if (cv.width !== Math.round(w * dpr)) {
+          cv.width = Math.round(w * dpr);
+          cv.height = Math.round(h * dpr);
+        }
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.clearRect(0, 0, w, h);
+        // 出力遅延の分だけ表示を遅らせて、耳に届く音と合わせる
+        const t = Math.max(0, now() - (playing ? getCtx().outputLatency || 0 : 0));
+        const z = Number($('zoom').value), line = w * 0.2;
+        const x = (time) => line + (time - t) * z;
+        if (peaks) {
+          g.fillStyle = '#60a5fa';
+          for (let px = 0; px < w; px++) {
+            const a = Math.floor((t + (px - line) / z) * PEAK_RATE);
+            const b = Math.max(a + 1, Math.floor((t + (px + 1 - line) / z) * PEAK_RATE));
+            let m = 0;
+            for (let i = Math.max(0, a); i < Math.min(b, peaks.length); i++) m = Math.max(m, peaks[i]);
+            g.fillRect(px, 230 - m * 85, 1, m * 170 + 1);
+          }
+        }
+        g.fillStyle = '#64748b';
+        for (const bar of bars) g.fillRect(x(bar - offset), 0, 1, h);
+        for (let i = notes.length - 1; i >= 0; i--) {
+          const n = notes[i];
+          const nx = x(noteTime(n));
+          const ex = n.end === undefined ? nx : x(n.end - offset);
+          if (ex < -30 || nx > w + 30) continue;
+          const big = '346'.includes(n.type);
+          const r = big ? 26 : 18;
+          g.fillStyle = '24'.includes(n.type) ? '#38bdf8' : '13'.includes(n.type) ? '#f43f5e' : n.type === '7' ? '#fb923c' : '#facc15';
+          if (ex > nx) g.fillRect(nx, 70 - r, ex - nx, r * 2);
+          g.beginPath();
+          g.arc(nx, 70, r, 0, Math.PI * 2);
+          g.fill();
+          g.fillRect(nx - 0.5, 70, 1, 250);
+        }
+        g.fillStyle = '#fff';
+        g.fillRect(line - 1, 0, 2, h);
+        g.fillText(`${t.toFixed(3)}秒`, line + 6, 14);
+        $('seek').value = t;
+        requestAnimationFrame(draw);
+      }
+
+      function setOffset(v) {
+        offset = Math.round((Number(v) || 0) * 1000) / 1000;
+        $('offsetInput').value = offset;
+        $('seek').max = duration();
+        if (playing) resetHits();
+      }
+
+      function selectCourse(i) {
+        if (playing) stop();
+        parseChart(courses[i].body);
+        setOffset(offset);
+      }
+
+      $('adjustBtn').onclick = async () => {
+        syncWave();
+        courses = parseCourses(text_id.value);
+        if (!courses.length) {
+          alert('#START と #END が必要です。');
+          return;
+        }
+        const c = getCtx();
+        c.resume();
+        if (!musicGain) {
+          musicGain = c.createGain();
+          hitGain = c.createGain();
+          musicGain.connect(c.destination);
+          hitGain.connect(c.destination);
+        }
+        musicGain.gain.value = $('musicVol').value;
+        hitGain.gain.value = $('hitVol').value;
+        audio = null;
+        peaks = null;
+        const src = $('Select').value === 'user' && (processedAudioBlob || fileInput.files[0]);
+        try {
+          if (src) audio = await decodeAudio(src);
+        } catch (e) {
+          alert('音源を読み込めませんでした。打音と音符だけで開きます。');
+        }
+        if (audio) {
+          const data = audio.getChannelData(0), step = audio.sampleRate / PEAK_RATE;
+          peaks = new Float32Array(Math.ceil(data.length / step));
+          for (let i = 0; i < data.length; i++) {
+            const k = Math.floor(i / step);
+            peaks[k] = Math.max(peaks[k], Math.abs(data[i]));
+          }
+        }
+        $('course').replaceChildren(...courses.map((v, i) => new Option(v.name, i)));
+        offset = parseFloat(header('OFFSET')) || 0;
+        pos = 0;
+        $('adjust').hidden = false;
+        selectCourse(0);
+        requestAnimationFrame(draw);
+      };
+
+      $('closeBtn').onclick = () => {
+        if (playing) stop();
+        $('adjust').hidden = true;
+      };
+      $('course').onchange = (e) => selectCourse(e.target.value);
+      $('playBtn').onclick = () => playing ? stop() : play();
+      $('offsetInput').onchange = (e) => setOffset(e.target.value);
+      document.querySelectorAll('[data-d]').forEach((b) => {
+        b.onclick = () => setOffset(offset + Number(b.dataset.d));
       });
-
-      // ====== ZIP出力（FINISH） ======
-      finishBtn.addEventListener('click', async () => {
-        await ok();
-      });
-
-      async function ok() {
-        const select_k = document.getElementById('Select').value;
-        if (select_k === 'user') {
-          await user();
-        } else {
-          await silent();
+      $('seek').oninput = (e) => {
+        const value = Number(e.target.value);
+        const was = playing;
+        if (was) stop();
+        pos = value;
+        if (was) play();
+      };
+      $('musicVol').oninput = (e) => { if (musicGain) musicGain.gain.value = e.target.value; };
+      $('hitVol').oninput = (e) => { if (hitGain) hitGain.gain.value = e.target.value; };
+      $('view').onpointerdown = (e) => {
+        dragX = e.clientX;
+        e.target.setPointerCapture(e.pointerId);
+      };
+      $('view').onpointermove = (e) => {
+        if (dragX === null) return;
+        // 右へドラッグすると音符が右へ動く
+        const d = (e.clientX - dragX) / Number($('zoom').value);
+        if (Math.abs(d) >= 0.001) {
+          setOffset(offset - d);
+          dragX = e.clientX;
         }
-      }
-
-      // ====== 共通：TJAファイル名・WAVE名の取得 ======
-      function getTitleFromTja() {
-        const m = text_id.value.match(/^TITLE\s*:\s*(.+)\s*$/m);
-        return m ? (m[1].trim() || 'output') : 'output';
-      }
-
-      function getWaveNameFromTja() {
-        const m = text_id.value.match(/^WAVE\s*:\s*(.+)\s*$/m);
-        let wave = m ? m[1].trim() : '';
-        if (!wave) return '';
-        // 拡張子なければ .wav（倍速後WAVになるため）
-        if (!/\.(mp3|ogg|wav)$/i.test(wave)) wave += '.wav';
-        return wave;
-      }
-
-      // ====== Export: User（通常） ======
-      async function user() {
-        const zip = new JSZip();
-
-        // TJA
-        const tjaBlob = new Blob([text_id.value], { type: 'text/plain' });
-        const title = getTitleFromTja();
-        zip.file(`${title}.tja`, tjaBlob);
-
-        // 音源
-        const waveNameInTja = getWaveNameFromTja();
-        if (processedAudioBlob && waveNameInTja) {
-          // 倍速後の音源をTJA指定名で格納
-          zip.file(waveNameInTja, processedAudioBlob);
-        } else if (fileInput.files && fileInput.files[0] && waveNameInTja) {
-          // 元ファイルをそのまま格納
-          zip.file(waveNameInTja, fileInput.files[0]);
-        } else {
-          // WAVE指定がない・音源なし
-          // 何もしない
-        }
-
-        const content = await zip.generateAsync({ type: 'blob' });
-        saveAs(content, `${title}.zip`);
-      }
-
-      // ====== Export: 無音ファイル ======
-      async function silent() {
-        const zip = new JSZip();
-
-        // TJA
-        const tjaBlob = new Blob([text_id.value], { type: 'text/plain' });
-        const title = getTitleFromTja();
-        zip.file(`${title}.tja`, tjaBlob);
-
-        // 無音MP3 生成（L の値を使用）
-        const silentMp3 = await generateSilentMp3(LRange.value);
-
-        // TJAの WAVE 名取得・拡張子を .mp3 に正規化
-        let wave = getWaveNameFromTja();
-        if (!wave) {
-          wave = `${title}.mp3`;
-        } else {
-          wave = wave.replace(/\.(mp3|ogg|wav)$/i, '.mp3');
-        }
-
-        zip.file(wave, silentMp3);
-
-        const content = await zip.generateAsync({ type: 'blob' });
-        saveAs(content, `${title}.zip`);
-      }
+      };
+      $('view').onpointerup = $('view').onpointercancel = () => { dragX = null; };
+      $('saveOffsetBtn').onclick = () => {
+        const line = `OFFSET:${offset}`;
+        text_id.value = /^OFFSET[ \t]*:/m.test(text_id.value)
+          ? text_id.value.replace(/^OFFSET[ \t]*:[^\n]*/m, line)
+          : `${line}\n${text_id.value}`;
+        save();
+        alert(`${line} を反映しました。`);
+      };
     </script>
   </body>
 </html>
